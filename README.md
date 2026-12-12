@@ -1,0 +1,137 @@
+# Vértice 3D
+
+Motor local de modelagem e animação para agentes de IA. Um agente envia uma cena JSON ou uma mudança parcial, recebe métricas e escolhe quando gerar arquivos. O Blender roda em segundo plano. As interfaces são MCP por entrada e saída padrão, CLI e API Python. Nenhuma operação exige janela, conta ou chave de API.
+
+O agente que decide o que criar continua externo. O Vértice não chama modelos generativos nem converte comandos em linguagem natural por conta própria. O custo de tokens desse agente depende do provedor. O orçamento interno limita amostras de renderização, sem converter essas amostras em créditos.
+
+## Atlas · Planetário mecânico
+
+![Planetário Atlas com anéis dourados e um planeta azul em uma base graduada](demo/Atlas.png)
+
+[Ver animação de 3 s](demo/Atlas.mp4) · [Modelo GLB](demo/Atlas.glb) · [Cena Blender](demo/Atlas.blend) · [Descrição JSON](examples/atlas.json)
+
+A cena usa 35 declarações para gerar 246 malhas. Para mudar o raio do planeta, o agente envia apenas `{"objects":{"planet":{"radius":1.05}}}`. O [esquema JSON](scene.schema.json) descreve os campos aceitos.
+
+O segundo exemplo usa [operações booleanas](examples/flange.json) para criar uma [peça com cinco furos em STL](demo/Flange.stl).
+
+## Instalação
+
+Ambiente testado com Linux, Python 3.12, Pydantic 2.13, Blender 4.3.2 e MCP 1.29. Para a CLI, basta Python 3.10 ou superior e Pydantic 2.10 ou superior da série 2. A geração requer o executável do Blender 4.3 com Cycles, exportador glTF e suporte a FFmpeg para MP4. O Blender é instalado separadamente. O pacote Python usa o executável encontrado no PATH ou na variável `BLENDER`.
+
+Na pasta do projeto, instale em um ambiente virtual. Para incluir o servidor MCP, use `python -m pip install '.[mcp]'`. Para instalar apenas o núcleo, use `python -m pip install .`. Com as dependências já instaladas, os exemplos também funcionam diretamente da pasta do projeto.
+
+```sh
+python -m vertice guide
+python -m vertice check examples/flange.json
+python -m vertice build examples/flange.json --to stats,stl --budget 0
+```
+
+Após a instalação, o comando `vertice` equivale a `python -m vertice`. Os comandos de trabalho escrevem uma resposta JSON em stdout. Sucesso retorna código 0 e erros retornam 2 com `error`, `message` e, quando aplicável, `path`. Os logs de progresso do Blender ficam fora do contexto da IA.
+
+## Fluxo curto para agentes
+
+```sh
+# Criar sem substituir uma cena que já exista
+vertice edit roda.json '{"objects":{"aro":{"type":"torus","tube":0.15,"mat":"#08c7bf"}}}' --rev new
+
+# Inspecionar só o valor desejado e alterar um parâmetro
+vertice get roda.json /objects/aro/tube
+vertice edit roda.json '{"objects":{"aro":{"tube":0.2,"spin":[360,0,0]}}}'
+
+# Avaliar a malha sem gerar pixels e só então pedir uma saída
+vertice build roda.json --target aro --frame 12
+vertice check roda.json --to png,glb --quality auto --budget 2
+vertice build roda.json --to png,glb --quality auto --budget 2
+```
+
+- `guide` mostra a sintaxe mínima. Consulte `guide shapes`, `guide mods`, `guide motion`, `guide studio` ou `guide output` quando necessário. `schema` emite o JSON Schema integral para validação de ferramentas.
+- `get` devolve IDs e revisão. Um JSON Pointer seleciona um campo da descrição original. O ponteiro vazio devolve a cena inteira.
+- `edit` recebe JSON, `@arquivo.json` ou `-` para stdin. Usa JSON Merge Patch (RFC 7396). Objetos se combinam, listas são substituídas e `null` remove um campo. A gravação é atômica após validação. Passe `--rev` com a revisão anterior para detectar conflitos entre agentes. Ao trocar o tipo de uma peça, remova também campos incompatíveis.
+- `check` valida e estima o trabalho sem abrir o Blender. `get`, `check` e `build` aceitam `-` no lugar do arquivo da cena.
+- `build` sem `--to` devolve apenas estatísticas. `--target ID` seleciona uma peça, suas cópias e descendentes nas estatísticas. As exportações continuam incluindo o modelo inteiro. `--out` escolhe o diretório de cache e arquivos. `--timeout` limita cada execução do Blender a 600 s por padrão.
+
+## MCP local
+
+Configure o cliente com o caminho absoluto do Python que tem o pacote instalado. Reserve uma pasta para as cenas e saídas do agente.
+
+```json
+{
+  "mcpServers": {
+    "vertice3d": {
+      "command": "/projetos/vertice3d/.venv/bin/python",
+      "args": ["-m", "vertice", "mcp", "--root", "/projetos/cenas", "--budget", "60"]
+    }
+  }
+}
+```
+
+As quatro ferramentas são `guide`, `get`, `edit` e `build`. Cada `name` identifica um arquivo `name.json` dentro da pasta. O servidor não aceita caminhos como nomes de cena. Um cliente pode reduzir o orçamento por chamada. O teto é definido na inicialização do servidor.
+
+| Ferramenta | Exemplo de argumentos |
+|---|---|
+| `guide` | `{"topic":"shapes"}` |
+| `edit` | `{"name":"demo","rev":"new","patch":{"objects":{"a":{"type":"box"}}}}` |
+| `get` | `{"name":"demo","pointer":"/objects/a"}` |
+| `build` | `{"name":"demo","formats":"stats,glb","check":true}` |
+| `build` | `{"name":"demo","formats":"stats,glb","budget":0}` |
+
+O transporte usa stdio. O SDK MCP usa asyncio e precisa de comunicação local entre threads. Em ambientes que bloqueiam esse recurso, use a CLI. A pasta do servidor deve ser dedicada e confiável. Os limites e a validação reduzem trabalho acidental. Para executar entradas hostis de terceiros, isole o processo e aplique cotas de CPU, memória e armazenamento no sistema operacional.
+
+## Orçamento e qualidade
+
+| Perfil | Maior lado | Amostras máximas |
+|---|---:|---:|
+| `draft` (padrão) | 480 px | 4 |
+| `standard` | 1.280 px | 48 |
+| `final` | 4.096 px | 1.024 |
+| `auto` | maior perfil que cabe na estimativa inicial | conforme o perfil |
+
+Os valores são tetos. A cena define o tamanho e a amostragem desejados em `render.size` e `render.samples` (padrão 1.280 × 960 e 48). O perfil limita os dois e arredonda dimensões para valores pares, com mínimo de 16 px. A geometria conserva os mesmos segmentos em todos os perfis. Cycles usa CPU, amostragem adaptativa a partir de 16 amostras e redução de ruído quando a compilação oferece OpenImageDenoise.
+
+**Unidade de orçamento** — `mp_samples = (largura × altura × amostras × quadros solicitados + pixels de textura GLB) / 1.000.000`. O teto padrão é 300 por chamada. PNG conta um quadro, MP4 conta a animação e as duas saídas juntas somam ambos. Cada textura opcional do GLB conta uma amostra por pixel. `check` calcula a estimativa sem cache. Se nenhum perfil couber, `within_budget` será falso. `build` desconta acertos do cache antes de recusar o trabalho excedente. A estimativa não mede tempo, memória, energia ou preço da IA.
+
+Os arquivos ficam em `out/<hash>/scene.ext`, ou em `.vertice` no servidor. A resposta contém os caminhos absolutos. O cache considera a cena normalizada, o motor, a saída e os parâmetros aplicáveis. Verifica SHA-256 antes de reaproveitar arquivos. Repetir a mesma saída pode custar zero amostras novas. Uma edição gera nova revisão e recalcula a cena. A economia do patch está no tamanho da mensagem enviada pelo agente. Não há descarte automático do cache.
+
+## Descrição da cena
+
+O único campo obrigatório na raiz é `objects`. O eixo vertical é Z, a unidade é o metro e os ângulos estão em graus. IDs de até 48 caracteres começam com uma letra ASCII e aceitam letras, números, hífen e sublinhado. Cores usam sRGB `#RRGGBB`.
+
+| Campo | Significado |
+|---|---|
+| `type` | `box`, `sphere`, `ico`, `cylinder`, `cone`, `plane`, `torus`, `extrude`, `lathe`, `tube`, `mesh`, `group`, `instance` ou `particles` |
+| `p`, `r`, `s` | posição XYZ, rotação Euler XYZ e escala positiva (vetor ou escalar), locais ao `parent` |
+| `mat` | cor direta ou ID em `mats`. O material aceita `color`, `metal`, `rough`, `emit`, `pattern` (`noise` ou `bands`), `second`, `frequency` e `bump` |
+| `role` | `model` por padrão. `stage` participa do render e do BLEND. `tool` é um operando booleano invisível no render. Ambos ficam fora das exportações de geometria |
+| `mods` | sequência ordenada de `bevel`, `shell`, `subdiv`, `array`, `mirror`, `union`, `intersect` ou `subtract`. Operações booleanas referenciam `with_id` |
+| `repeat` | inclui a peça original nas `n` cópias, com `step` XYZ ou `arc` em graus em torno de Z do pai. No arco, a cópia i gira i × arc / n |
+| `instance` | `of` referencia uma forma existente, compartilha a malha e copia os modificadores. Pode ter material e transformação próprios |
+| `keys` | trilhas de `p`, `r` ou `s`. Cada chave é `[quadro,x,y,z]`. `ease` aceita `linear`, `smooth` ou `step` |
+| `spin` | soma uma rotação XYZ até o quadro `frames+1` para fechar um ciclo. Use um grupo pai para animar conjuntos repetidos |
+| `particles` | pontos 3D instanciados com `n`, `spread`, `velocity`, `gravity` em Z, `radius` e `life` em quadros. A raiz `seed` controla a distribuição |
+
+`lathe.profile` recebe pares [raio, altura] ordenados de baixo para cima. Passe pelo eixo nas pontas para formar tampas ou use `closed:true` para fechar um perfil anular. `extrude.points` define um polígono simples XY centralizado em Z. `tube.points` recebe posições 3D e aceita `curved` e `closed`. O fechamento é implícito, sem repetir o primeiro ponto. Em `mesh`, cada face referencia índices a partir de zero, em ordem anti-horária vista do exterior.
+
+O tempo vai de 1 a `frames` (48 por padrão), a `fps` quadros/s (24 por padrão). A câmera aceita posição, `look` como vetor ou ID rastreado, `lens` em mm, `ortho`, `fstop` e `path`. Luzes podem ser `area`, `point` ou `sun`. A cena já inclui iluminação de estúdio se `lights` for omitido. `fx.glow` é o limiar de brilho, `fx.mist` controla névoa por profundidade e `fx.blur` é a abertura temporal em quadros.
+
+## Formatos e limites
+
+- `stats` mede vértices, triângulos, limites XYZ globais e faces degeneradas após modificadores. `boundary_edges` conta arestas com uma face. `nonmanifold_edges` conta arestas com quantidade de faces diferente de dois, incluindo as abertas. É um diagnóstico topológico parcial. Autointerseções, orientação e tolerâncias de fabricação exigem verificação específica.
+- `blend` guarda a cena nativa com câmera, luzes, materiais, modificadores e efeitos. `png` grava o quadro escolhido, com alfa opcional. `mp4` grava H.264 sem áudio e sem transparência.
+- `glb` reúne as transformações em um clipe, inclui a pose de fechamento e usa materiais PBR. Para preservar o padrão de cor numa esfera, defina `texture` como 128, 256, 512 ou 1024. Outros padrões usam a cor base. Relevo procedural, iluminação do estúdio, névoa e brilho de composição permanecem no BLEND e nos renders. Mantenha operandos booleanos fixos em relação à peça ao animar, pois a malha no GLB é estática.
+- `obj` inclui `scene.mtl` na mesma pasta. `stl` é binário e não registra a unidade física. Ambos exportam o quadro escolhido.
+- São aceitos até 2 MB por JSON, 1.024 objetos declarados, 2.048 após expansão, 3 milhões de triângulos estimados e 3.600 quadros. O custo dos modificadores é aproximado. A contagem real do modelo é conferida após a avaliação. A cena é reconstruída em um processo com scripts automáticos desativados e sem código fornecido pelo agente.
+
+Esta versão trabalha com o subconjunto declarado no esquema. Não inclui importação de cenas externas, escultura, rigging esquelético ou simulação de fluidos.
+
+## Reproduzir os exemplos
+
+```sh
+vertice build examples/atlas.json --to stats,glb,blend,png --quality final
+vertice edit video.json @examples/atlas.json --rev new
+vertice edit video.json @examples/video.patch.json
+vertice build video.json --to mp4 --quality standard --timeout 1000
+vertice build examples/flange.json --to stats,stl,obj --budget 0
+python -m unittest discover -s tests -v
+```
+
+O planetário tem 35 declarações, 72 quadros e duas texturas opcionais. A peça de cinco furos demonstra ferramentas booleanas e matrizes. A suíte inclui testes do contrato, edição concorrente, validação dos arquivos e uma sessão MCP por stdio. Testes de integração indicam quando uma dependência não está disponível.

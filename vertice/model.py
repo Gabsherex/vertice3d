@@ -1,0 +1,255 @@
+"""The public scene contract. Nothing in this module requires Blender."""
+
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+Id = Annotated[str, Field(pattern=r"^[a-zA-Z][a-zA-Z0-9_-]{0,47}$")]
+Hex = Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]
+Coord = Annotated[float, Field(ge=-100000, le=100000)]
+Length = Annotated[float, Field(gt=0, le=10000)]
+Unit = Annotated[float, Field(ge=0, le=1)]
+Vec = Annotated[list[Coord], Field(min_length=3, max_length=3)]
+Size = Annotated[list[Length], Field(min_length=3, max_length=3)]
+Pair = Annotated[list[Coord], Field(min_length=2, max_length=2)]
+Track = Annotated[
+    list[Annotated[list[Coord], Field(min_length=4, max_length=4)]],
+    Field(min_length=2, max_length=512),
+]
+Segments = Annotated[int, Field(ge=3, le=256)]
+Count = Annotated[int, Field(ge=2, le=512)]
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, validate_default=True, allow_inf_nan=False)
+
+
+class Material(Strict):
+    color: Hex = "#b8c3cc"
+    metal: Unit = 0
+    rough: Unit = 0.36
+    emit: float = Field(0, ge=0, le=1000)
+    pattern: Literal["noise", "bands"] | None = None
+    second: Hex = "#ffffff"
+    frequency: Length = 5
+    bump: Unit = 0
+
+
+class Bevel(Strict):
+    op: Literal["bevel"]
+    width: Length
+    segments: int = Field(3, ge=1, le=12)
+    angle: float = Field(30, ge=0, le=180)
+
+
+class Subdivision(Strict):
+    op: Literal["subdiv"]
+    levels: int = Field(1, ge=1, le=4)
+
+
+class Shell(Strict):
+    op: Literal["shell"]
+    thickness: Length
+
+
+class Mirror(Strict):
+    op: Literal["mirror"]
+    axis: Literal["x", "y", "z"] = "x"
+
+
+class Boolean(Strict):
+    op: Literal["subtract", "union", "intersect"]
+    with_id: Id
+
+
+class Array(Strict):
+    op: Literal["array"]
+    n: Count
+    step: Vec
+
+
+Modifier = Annotated[Bevel | Subdivision | Shell | Mirror | Boolean | Array, Field(discriminator="op")]
+
+
+class Repeat(Strict):
+    n: Count
+    step: Vec | None = None
+    arc: float | None = Field(None, gt=-360, le=360)
+
+    @model_validator(mode="after")
+    def one_layout(self):
+        if (self.arc is None) == (self.step is None) or self.arc == 0 or self.step == [0, 0, 0]:
+            raise ValueError("use step ou arc, diferente de zero")
+        return self
+
+
+class Transform(Strict):
+    p: Vec = [0, 0, 0]
+    r: Vec = [0, 0, 0]
+    s: Size | Length = 1
+    parent: Id | None = None
+    keys: dict[Literal["p", "r", "s"], Track] = {}
+    ease: Literal["linear", "smooth", "step"] = "linear"
+    spin: Vec | None = None
+
+
+class Group(Transform):
+    type: Literal["group"]
+
+
+class Shape(Transform):
+    mat: Id | Hex | None = None
+    smooth: bool | None = None
+    mods: list[Modifier] = Field(default_factory=list, max_length=8)
+    repeat: Repeat | None = None
+    role: Literal["model", "stage", "tool"] = "model"
+
+
+class Box(Shape):
+    type: Literal["box"]
+    size: Size = [1, 1, 1]
+
+
+class Sphere(Shape):
+    type: Literal["sphere"]
+    texture: Literal[128, 256, 512, 1024] | None = None
+    radius: Length = 1
+    segments: Segments = 48
+
+
+class Ico(Shape):
+    type: Literal["ico"]
+    radius: Length = 1
+    levels: int = Field(2, ge=1, le=6)
+
+
+class Cylinder(Shape):
+    type: Literal["cylinder"]
+    radius: Length = 1
+    height: Length = 2
+    segments: Segments = 48
+
+
+class Cone(Shape):
+    type: Literal["cone"]
+    radius: Length = 1
+    top: float = Field(0, ge=0, le=10000)
+    height: Length = 2
+    segments: Segments = 48
+
+
+class Torus(Shape):
+    type: Literal["torus"]
+    radius: Length = 1
+    tube: Length = 0.1
+    segments: Segments = 64
+    sides: Segments = 12
+
+
+class Plane(Shape):
+    type: Literal["plane"]
+    size: Annotated[list[Length], Field(min_length=2, max_length=2)] = [2, 2]
+
+
+class Lathe(Shape):
+    type: Literal["lathe"]
+    profile: list[Pair] = Field(min_length=2, max_length=512)
+    segments: Segments = 64
+    closed: bool = False
+
+
+class Extrude(Shape):
+    type: Literal["extrude"]
+    points: list[Pair] = Field(min_length=3, max_length=1024)
+    height: Length
+
+
+class Tube(Shape):
+    type: Literal["tube"]
+    points: list[Vec] = Field(min_length=2, max_length=1024)
+    radius: Length = 0.05
+    closed: bool = False
+    curved: bool = True
+    resolution: int = Field(6, ge=1, le=24)
+
+
+class Mesh(Shape):
+    type: Literal["mesh"]
+    vertices: list[Vec] = Field(min_length=3, max_length=50000)
+    faces: list[Annotated[list[int], Field(min_length=3, max_length=256)]] = Field(
+        min_length=1, max_length=50000
+    )
+
+
+class Instance(Transform):
+    type: Literal["instance"]
+    of: Id
+    mat: Id | Hex | None = None
+    repeat: Repeat | None = None
+
+
+class Particles(Transform):
+    type: Literal["particles"]
+    mat: Id | Hex = "#ffffff"
+    n: int = Field(24, ge=1, le=256)
+    spread: Vec = [2, 2, 2]
+    velocity: Vec = [0, 0, 0.5]
+    gravity: Coord = 0
+    radius: Length = 0.025
+    life: int | None = Field(None, ge=4, le=10000)
+
+
+Node = Annotated[
+    Group | Box | Sphere | Ico | Cylinder | Cone | Torus | Plane | Lathe | Extrude
+    | Tube | Mesh | Instance | Particles,
+    Field(discriminator="type"),
+]
+
+
+class Camera(Strict):
+    p: Vec = [5, -7, 4]
+    look: Vec | Id = [0, 0, 0]
+    lens: float = Field(50, ge=1, le=1000)
+    ortho: Length | None = None
+    fstop: float | None = Field(None, ge=0.1, le=128)
+    path: Track | None = None
+
+
+class Light(Strict):
+    kind: Literal["area", "point", "sun"] = "area"
+    p: Vec
+    look: Vec = [0, 0, 0]
+    power: float = Field(500, ge=0, le=1e6)
+    size: Length = 3
+    color: Hex = "#ffffff"
+
+
+class Effects(Strict):
+    glow: float | None = Field(None, ge=0.01, le=10000)
+    mist: float = Field(0, ge=0, le=1)
+    blur: float = Field(0, ge=0, le=2)
+
+
+class Render(Strict):
+    size: Annotated[list[Annotated[int, Field(ge=16, le=4096)]], Field(min_length=2, max_length=2)] = [1280, 960]
+    samples: int = Field(48, ge=1, le=1024)
+    transparent: bool = False
+
+
+class Scene(Strict):
+    v: Literal[1] = 1
+    frames: int = Field(48, ge=1, le=3600)
+    fps: int = Field(24, ge=1, le=120)
+    seed: int = Field(7, ge=0, le=2147483647)
+    world: Hex = "#455367"
+    ambient: float = Field(0.5, ge=0, le=100)
+    camera: Camera = Camera()
+    lights: dict[Id, Light] = Field(default_factory=lambda: {
+        "key": Light(p=[-4, -4, 6], power=900, size=4),
+        "fill": Light(p=[4, -2, 3], power=450),
+        "rim": Light(p=[1, 4, 4], power=750, color="#bddbff"),
+    }, max_length=32)
+    mats: dict[Id, Material | Hex] = Field(default_factory=dict, max_length=256)
+    objects: dict[Id, Node] = Field(min_length=1, max_length=1024)
+    fx: Effects = Effects()
+    render: Render = Render()

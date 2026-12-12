@@ -1,0 +1,65 @@
+"""Small on-demand references so an agent need not read the entire schema."""
+
+from .contract import Issue
+from .model import Scene
+
+GUIDE = {
+    "start": {
+        "minimal": {"objects": {"ball": {"type": "sphere", "mat": "#1488bb"}}},
+        "axes": "XYZ, Z up, metres, degrees. p=position r=rotation s=scale. Local to parent.",
+        "edit": "JSON Merge Patch. null deletes. Arrays replace. Use rev=new to create only.",
+        "workflow": "edit -> check -> stats -> png draft -> glb or final. Use get with /objects/id.",
+        "topics": ["scene", "shapes", "mods", "motion", "studio", "output"],
+    },
+    "scene": {
+        "fields": list(Scene.model_fields),
+        "id": "1-48 alphanumeric, _ or -, first is a letter.",
+        "node": "type,p:[x,y,z],r:[x,y,z],s:number|[x,y,z],parent:id,spin,keys,ease",
+        "shape": "mat:id|#rrggbb,smooth:bool,mods:[],role:model|stage|tool,repeat:{n,step:[x,y,z]} or {n,arc:360}",
+        "role": "stage renders only, tool is a hidden boolean operand. Repeat rotates around parent Z.",
+        "instance": {"type": "instance", "of": "ball", "p": [2, 0, 0]},
+    },
+    "shapes": {
+        "box": "size:[x,y,z]", "sphere": "radius,segments,texture:128|256|512|1024 (optional GLB pattern bake)", "ico": "radius,levels",
+        "cylinder": "radius,height,segments", "cone": "radius,top,height,segments",
+        "torus": "radius,tube,segments,sides", "plane": "size:[x,y]",
+        "extrude": "points:[[x,y],...],height", "lathe": "profile:[[radius,z],...] bottom up,closed,segments",
+        "tube": "points:[[x,y,z],...],radius,closed,curved,resolution",
+        "mesh": "vertices:[[x,y,z],...],faces:[[i,j,k,...],...] zero-based",
+        "other": "group, instance, particles",
+    },
+    "mods": [{"op": "bevel", "width": 0.03, "segments": 3, "angle": 30},
+             {"op": "subdiv", "levels": 1}, {"op": "shell", "thickness": 0.1},
+             {"op": "mirror", "axis": "x"}, {"op": "array", "step": [2, 0, 0], "n": 3},
+             {"op": "subtract", "with_id": "tool_id"}, {"op": "union", "with_id": "tool_id"},
+             {"op": "intersect", "with_id": "tool_id"}],
+    "motion": {
+        "time": "frames:48, fps:24. Tracks p,r,s: [frame,x,y,z] sorted, 1..frames+1.",
+        "node": {"spin": [0, 0, 360], "keys": {"p": [[1, 0, 0, 0], [49, 0, 0, 2]]}, "ease": "linear"},
+        "ease": "linear|smooth|step. spin ends at frames+1. Animate parent group for repeats.",
+        "particles": {"type": "particles", "n": 24, "spread": [2, 2, 2], "velocity": [0, 0, 1],
+                      "gravity": -1, "radius": 0.02, "life": 48, "mat": "glow"},
+    },
+    "studio": {
+        "mats": {"gold": {"color": "#d5a769", "rough": 0.2, "metal": 0.85, "emit": 0},
+                 "stone": {"pattern": "noise", "second": "#222233", "frequency": 6, "bump": 0.2}},
+        "pattern": "noise|bands", "world": "#354152", "ambient": 0.5,
+        "camera": "p,look:[x,y,z]|id,lens,ortho,fstop,path:[[frame,x,y,z],...]",
+        "lights": {"key": {"kind": "area", "p": [3, -3, 6], "power": 800, "size": 4, "color": "#ffffff"}},
+        "kind": "area|point|sun", "fx": {"glow": 1.5, "mist": 0.01, "blur": 0.3},
+        "render": {"size": [1280, 960], "samples": 48, "transparent": False},
+    },
+    "output": {
+        "formats": "stats,glb,blend,obj,stl,png,mp4",
+        "quality": "render caps (long edge/samples): draft 480/4, standard 1280/48, final 4096/1024, auto highest fitting budget",
+        "budget": "million pixel-samples, excludes cache hits. Geometry needs 0, texture bake adds size squared.",
+        "stats": "optional target=id includes children. Bounds in world XYZ. Nonmanifold includes boundary.",
+        "glb": "animated transforms, PBR base or sphere texture, no compositing. OBJ/STL static.",
+    },
+}
+
+
+def guide(topic="start"):
+    if topic not in GUIDE:
+        raise Issue("topic", "use " + ", ".join(GUIDE))
+    return GUIDE[topic]

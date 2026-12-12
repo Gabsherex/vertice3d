@@ -1,0 +1,61 @@
+{
+  "version": "0.1.0",
+  "blender": "4.3.2",
+  "examples": {
+    "atlas": {
+      "source": "examples/atlas.json",
+      "frame_1": {
+        "boundary_edges": 0,
+        "bounds": [
+          [
+            -2.55409,
+            -1.79559,
+            0.0
+          ],
+          [
+            2.65191,
+            1.72657,
+            4.675
+          ]
+        ],
+        "degenerate": 0,
+        "meshes": 246,
+        "nonmanifold_edges": 0,
+        "triangles": 66590,
+        "vertices": 33761
+      },
+      "video": {
+        "codec_name": "h264",
+        "width": 640,
+        "height": 512,
+        "r_frame_rate": "24/1",
+        "duration": "3.000000",
+        "nb_read_frames": "72"
+      },
+      "video_patch": "examples/video.patch.json"
+    },
+    "flange": {
+      "source": "examples/flange.json",
+      "frame_1": {
+        "boundary_edges": 0,
+        "bounds": [
+          [
+            -1.8,
+            -1.2,
+            -0.18
+          ],
+          [
+            1.8,
+            1.2,
+            0.18
+          ]
+        ],
+        "degenerate": 0,
+        "meshes": 1,
+        "nonmanifold_edges": 0,
+        "triangles": 5088,
+        "vertices": 2536
+      }
+    }
+  }
+}

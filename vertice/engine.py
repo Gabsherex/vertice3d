@@ -1,0 +1,304 @@
+"""Trusted worker launched by Blender 4.3 in background mode. Receives data only."""
+
+import json
+import math
+import random
+import sys
+from pathlib import Path
+
+import bpy
+from mathutils import Vector
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import geometry
+import studio
+
+
+def empty(name):
+    obj = bpy.data.objects.new(name, None)
+    bpy.context.collection.objects.link(obj)
+    obj.empty_display_size = 0.15
+    return obj
+
+
+def rotation(degrees):
+    return tuple(map(math.radians, degrees))
+
+
+def animate(obj, tracks, ease="linear", cycle=False):
+    for prop, keys in tracks.items():
+        attr = {"p": "location", "r": "rotation_euler", "s": "scale"}[prop]
+        for frame, *values in keys:
+            setattr(obj, attr, rotation(values) if prop == "r" else values)
+            obj.keyframe_insert(data_path=attr, frame=frame)
+    if tracks:
+        for curve in obj.animation_data.action.fcurves:
+            if cycle:
+                curve.modifiers.new("CYCLES")
+            for key in curve.keyframe_points:
+                key.interpolation = {"linear": "LINEAR", "smooth": "BEZIER", "step": "CONSTANT"}[ease]
+                if ease == "smooth":
+                    key.handle_left_type = key.handle_right_type = "AUTO_CLAMPED"
+            curve.update()
+
+
+def place(obj, node, refs, frames, copy=0):
+    if "parent" in node:
+        obj.parent = refs[node["parent"]]
+    pos, angles = Vector(node["p"]), list(node["r"])
+    layout = node.get("repeat", {})
+    if "step" in layout:
+        pos += copy * Vector(layout["step"])
+    if "arc" in layout:
+        angle = layout["arc"] * copy / layout["n"]
+        theta = math.radians(angle)
+        pos.x, pos.y = (pos.x * math.cos(theta) - pos.y * math.sin(theta),
+                        pos.x * math.sin(theta) + pos.y * math.cos(theta))
+        angles[2] += angle
+    obj.location = pos
+    obj.rotation_euler = rotation(angles)
+    obj.scale = node["s"] if isinstance(node["s"], list) else [node["s"]] * 3
+    tracks = dict(node["keys"])
+    if "spin" in node:
+        end = [a + delta for a, delta in zip(angles, node["spin"])]
+        tracks["r"] = [[1, *angles], [frames + 1, *end]]
+    animate(obj, tracks, node["ease"])
+
+
+def particles(name, parent, node, spec, mat):
+    rng = random.Random(f"{spec['seed']}:{name}")
+    life = node.get("life", max(4, spec["frames"]))
+    mesh = geometry.geometry(name, {"type": "ico", "radius": node["radius"], "levels": 1})
+    mesh.materials.append(mat)
+    for i in range(node["n"]):
+        dot = bpy.data.objects.new(f"{name}.{i:03}", mesh)
+        bpy.context.collection.objects.link(dot)
+        dot.parent = parent
+        origin = Vector([v * rng.uniform(-0.5, 0.5) for v in node["spread"]])
+        speed = Vector(node["velocity"]) * rng.uniform(0.6, 1.4)
+        size = rng.uniform(0.45, 1.3)
+        start = 1 - rng.randrange(life)
+        tracks = {"p": [], "s": []}
+        for phase in (0, 0.12, 0.35, 0.6, 0.85, 1):
+            t = phase * life / spec["fps"]
+            pos = origin + speed * t
+            pos.z += 0.5 * node["gravity"] * t * t
+            scale = 0.0001 if phase in (0, 1) else size
+            tracks["p"].append([start + phase * life, *pos])
+            tracks["s"].append([start + phase * life, scale, scale, scale])
+        animate(dot, tracks, cycle=True)
+        yield dot
+
+
+def populate(spec):
+    refs, export, by_id = {}, [], {}
+    mats = {name: studio.material(name, data) for name, data in spec["mats"].items()}
+
+    def get_mat(key):
+        if key not in mats:
+            mats[key] = studio.material(key, key)
+        return mats[key]
+
+    for name, node in spec["objects"].items():
+        kind = node["type"]
+        if kind in ("group", "particles"):
+            base = empty(name)
+        elif kind == "instance":
+            base = refs[node["of"]].copy()
+            base.animation_data_clear()
+            base.name = name
+            bpy.context.collection.objects.link(base)
+            base.parent = None
+            if "mat" in node:
+                base.material_slots[0].link = "OBJECT"
+                base.material_slots[0].material = get_mat(node["mat"])
+        else:
+            base = geometry.shape(name, node, refs)
+            base.data.materials.append(get_mat(node.get("mat", "#b8c3cc")))
+        refs[name] = base
+        instances = by_id[name] = [base]
+        for i in range(1, node.get("repeat", {}).get("n", 1)):
+            clone = base.copy()
+            clone.name = f"{name}.{i:03}"
+            bpy.context.collection.objects.link(clone)
+            instances.append(clone)
+        for i, obj in enumerate(instances):
+            place(obj, node, refs, spec["frames"], i)
+        if kind == "particles":
+            instances.extend(particles(name, base, node, spec, get_mat(node["mat"])))
+        if node.get("role", "model") == "model":
+            export.extend(instances)
+    return refs, export, by_id
+
+
+def camera(scene, settings, refs):
+    data = bpy.data.cameras.new("Camera")
+    data.lens = settings["lens"]
+    data.clip_end = 10000
+    if "ortho" in settings:
+        data.type = "ORTHO"
+        data.ortho_scale = settings["ortho"]
+    obj = bpy.data.objects.new("camera.main", data)
+    scene.collection.objects.link(obj)
+    scene.camera = obj
+    obj.location = settings["p"]
+    if "path" in settings:
+        animate(obj, {"p": settings["path"]}, "smooth")
+    look = settings["look"]
+    if isinstance(look, str):
+        target = refs[look]
+    else:
+        target = empty("camera.target")
+        target.location = look
+    constraint = obj.constraints.new(type="TRACK_TO")
+    constraint.track_axis, constraint.up_axis = "TRACK_NEGATIVE_Z", "UP_Y"
+    constraint.target = target
+    if "fstop" in settings:
+        data.dof.use_dof = True
+        data.dof.focus_object = target
+        data.dof.aperture_fstop = settings["fstop"]
+
+
+def metrics(objects, limit):
+    graph = bpy.context.evaluated_depsgraph_get()
+    stats = dict(meshes=0, vertices=0, triangles=0, boundary_edges=0, nonmanifold_edges=0, degenerate=0)
+    lo, hi = [math.inf] * 3, [-math.inf] * 3
+    topology = {}
+    for obj in objects:
+        if obj.type != "MESH":
+            continue
+        evaluated = obj.evaluated_get(graph)
+        mesh = evaluated.data
+        stats["meshes"] += 1
+        stats["triangles"] += len(mesh.loop_triangles)
+        if stats["triangles"] > limit:
+            raise ValueError("a geometria avaliada excede o limite de triângulos")
+        stats["vertices"] += len(mesh.vertices)
+        if mesh.as_pointer() not in topology:
+            use = [0] * len(mesh.edges)
+            for loop in mesh.loops:
+                use[loop.edge_index] += 1
+            topology[mesh.as_pointer()] = (
+                use.count(1), sum(x != 2 for x in use),
+                sum(face.area < 1e-12 for face in mesh.polygons),
+            )
+        boundary, nonmanifold, degenerate = topology[mesh.as_pointer()]
+        stats["boundary_edges"] += boundary
+        stats["nonmanifold_edges"] += nonmanifold
+        stats["degenerate"] += degenerate
+        world = evaluated.matrix_world
+        for vertex in mesh.vertices:
+            for i, value in enumerate(world @ vertex.co):
+                lo[i], hi[i] = min(lo[i], value), max(hi[i], value)
+    if stats["vertices"]:
+        stats["bounds"] = [[round(v, 5) for v in corner] for corner in (lo, hi)]
+    return stats
+
+
+def bake_textures(scene, spec, refs):
+    """Optional albedo bake for UV spheres, once per source, shared by copies."""
+    scene.cycles.samples = 1
+    scene.cycles.use_adaptive_sampling = False
+    scene.cycles.use_denoising = False
+    for name, node in spec["objects"].items():
+        if "texture" not in node:
+            continue
+        obj = refs[name]
+        bpy.ops.object.select_all(action="DESELECT")
+        obj.select_set(True)
+        bpy.context.view_layer.objects.active = obj
+        # Only copies linked to this mesh should pick up its UV texture.
+        mat = obj.data.materials[0].copy()
+        obj.data.materials[0] = mat
+        tree = mat.node_tree
+        texture = tree.nodes.new("ShaderNodeTexImage")
+        size = node["texture"]
+        texture.image = bpy.data.images.new(name + ".albedo", width=size, height=size, alpha=False)
+        tree.nodes.active = texture
+        bpy.ops.object.bake(type="DIFFUSE", pass_filter={"COLOR"}, margin=8)
+        texture.image.pack()
+        bsdf = tree.nodes.get("Principled BSDF")
+        tree.links.new(texture.outputs["Color"], bsdf.inputs["Base Color"])
+
+
+def export_geometry(scene, spec, refs, objects, formats, folder):
+    bpy.ops.object.select_all(action="DESELECT")
+    for obj in objects:
+        obj.select_set(True)
+    if "obj" in formats:
+        bpy.ops.wm.obj_export(filepath=str(folder / "scene.obj"), export_selected_objects=True)
+    if "stl" in formats:
+        bpy.ops.wm.stl_export(filepath=str(folder / "scene.stl"), export_selected_objects=True)
+    if "glb" in formats:
+        bake_textures(scene, spec, refs)
+        bpy.ops.object.select_all(action="DESELECT")
+        for obj in objects:
+            obj.select_set(True)
+        # Keep the explicit base color when the procedural shader was not baked.
+        for mat in bpy.data.materials:
+            if mat.use_nodes:
+                tree = mat.node_tree
+                bsdf = tree.nodes.get("Principled BSDF")
+                if bsdf:
+                    for socket in ("Base Color", "Normal"):
+                        for link in list(bsdf.inputs[socket].links):
+                            if link.from_node.type != "TEX_IMAGE":
+                                tree.links.remove(link)
+        animated = any(obj.animation_data and obj.animation_data.action for obj in objects)
+        # Include the closing pose so a loop has exactly frames / fps seconds.
+        scene.frame_end += 1
+        scene.frame_set(1)
+        bpy.ops.export_scene.gltf(
+            filepath=str(folder / "scene.glb"), export_format="GLB", use_selection=True,
+            export_apply=True, export_animations=animated, export_animation_mode="SCENE",
+            export_anim_scene_split_object=False, export_anim_slide_to_zero=True,
+            export_frame_range=True, export_optimize_animation_size=True, export_force_sampling=True,
+        )
+
+
+def run(job, folder):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    spec, formats = job["scene"], job["formats"]
+    studio.setup(scene, spec, job["plan"])
+    refs, objects, by_id = populate(spec)
+    camera(scene, spec["camera"], refs)
+    scene.frame_set(job["frame"])
+    stats = metrics(objects, job["max_tris"])
+    if not stats["triangles"] and set(formats) - {"stats", "png", "mp4", "blend"}:
+        raise ValueError("não há geometria de modelo para exportar")
+    if job.get("target"):
+        target = by_id[job["target"]]
+        subtree = {item for obj in target for item in [obj, *obj.children_recursive]}
+        stats = metrics(subtree, job["max_tris"])
+    if "blend" in formats:
+        bpy.ops.wm.save_as_mainfile(filepath=str(folder / "scene.blend"), compress=True)
+    render = scene.render
+    if "png" in formats:
+        render.filepath = str(folder / "scene.png")
+        render.image_settings.file_format = "PNG"
+        render.image_settings.color_mode = "RGBA" if render.film_transparent else "RGB"
+        bpy.ops.render.render(write_still=True)
+    if "mp4" in formats:
+        render.use_persistent_data = True
+        render.filepath = str(folder / "scene.mp4")
+        render.use_file_extension = False
+        render.image_settings.file_format = "FFMPEG"
+        render.ffmpeg.format = "MPEG4"
+        render.ffmpeg.codec = "H264"
+        render.ffmpeg.constant_rate_factor = "HIGH"
+        render.film_transparent = False
+        bpy.ops.render.render(animation=True)
+        scene.frame_set(job["frame"])
+    denoise = scene.cycles.use_denoising
+    if {"glb", "obj", "stl"}.intersection(formats):
+        export_geometry(scene, spec, refs, objects, formats, folder)
+    return {"stats": stats, "blender": bpy.app.version_string,
+            "denoise": denoise}
+
+
+if __name__ == "__main__":
+    path = Path(sys.argv[sys.argv.index("--") + 1])
+    result = run(json.loads(path.read_text(encoding="utf8")), path.parent)
+    path.with_name("result.json").write_text(json.dumps(result), encoding="utf8")
