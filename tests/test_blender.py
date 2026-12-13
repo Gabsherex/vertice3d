@@ -165,3 +165,28 @@ class EngineTests(unittest.TestCase):
         import base64
         self.assertIn(base64.b64encode(glb[:300]).decode()[:200], html)
 
+    def test_horn_displace_lowpoly_and_baked_patterns(self):
+        scene = {
+            "lowpoly": True, "style": "toon", "render": {"size": [48, 48], "samples": 1},
+            "mats": {"egg": {"color": "#f4ecd6", "pattern": "dots", "second": "#8fb879"},
+                     "fur": {"color": "#ffffff", "jitter": 0.2}},
+            "objects": {
+                "horn": {"type": "horn", "radius": 0.1, "length": 1, "curve": 90, "segments": 8, "rings": 6},
+                "egg": {"type": "lathe", "mat": "egg", "texture": 128, "segments": 12,
+                        "profile": [[0, 0], [0.5, 0], [0.4, 0.5], [0, 0.7]]},
+                "fur": {"type": "torus", "mat": "fur", "p": [2, 0, 0],
+                        "mods": [{"op": "displace", "strength": 0.05, "scale": 0.1}]},
+            },
+        }
+        output = api.build(scene, self.out, ["stats", "glb", "png"], target="horn")
+        stats = output["stats"]
+        self.assertEqual(stats["nonmanifold_edges"], 0)
+        self.assertEqual(stats["triangles"], 8 * 6 * 2 - 8 + 8 - 2)
+        # A 90 degree arc of length 1 ends at x = z = 2 / pi, where the tip is pointed.
+        end = round(2 / math.pi, 2)
+        self.assertAlmostEqual(stats["bounds"][1][2], end, delta=0.02)
+        doc = gltf(output["files"]["glb"])
+        self.assertEqual(len(doc["images"]), 1)
+        colours = [p for m in doc["meshes"] for p in m["primitives"] if "COLOR_0" in p["attributes"]]
+        self.assertEqual(len(colours), 3)
+

@@ -60,7 +60,7 @@ new GLTFLoader().parse(bytes.buffer, "", (gltf) => {
       if (!obj.isMesh) return;
       const old = obj.material;
       obj.material = new THREE.MeshToonMaterial({
-        color: old.color, map: old.map, gradientMap: gradient,
+        color: old.color, map: old.map, gradientMap: gradient, vertexColors: old.vertexColors,
         emissive: old.emissive, emissiveIntensity: old.emissiveIntensity,
       });
     });

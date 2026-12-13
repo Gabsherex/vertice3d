@@ -118,11 +118,28 @@ def particles(name, parent, node, spec, mat):
 
 def populate(spec):
     refs, export, by_id = {}, [], {}
-    mats = {name: studio.material(name, data) for name, data in spec["mats"].items()}
+    # Per-face jitter: from the material, or 0.12 by default in low-poly scenes.
+    default = 0.12 if spec.get("lowpoly") else 0
+    jitters = {}
+    for node in spec["objects"].values():
+        key = node.get("mat")
+        if key and key not in jitters:
+            data = spec["mats"].get(key, key)
+            amount = data.get("jitter") if isinstance(data, dict) else None
+            jitters[key] = default if amount is None else amount
+    jitters.setdefault("#b8c3cc", default)
+
+    def with_jitter(key, data):
+        data = {"color": data} if isinstance(data, str) else dict(data)
+        if jitters.get(key):
+            data["jitter"] = jitters[key]
+        return data
+
+    mats = {name: studio.material(name, with_jitter(name, data)) for name, data in spec["mats"].items()}
 
     def get_mat(key):
         if key not in mats:
-            mats[key] = studio.material(key, key)
+            mats[key] = studio.material(key, with_jitter(key, key))
         return mats[key]
 
     for name, node in spec["objects"].items():
@@ -139,8 +156,14 @@ def populate(spec):
                 base.material_slots[0].link = "OBJECT"
                 base.material_slots[0].material = get_mat(node["mat"])
         else:
+            if spec.get("lowpoly") and "smooth" not in node:
+                node = {**node, "smooth": False}
             base = geometry.shape(name, node, refs)
-            base.data.materials.append(get_mat(node.get("mat", "#b8c3cc")))
+            key = node.get("mat", "#b8c3cc")
+            base.data.materials.append(get_mat(key))
+            amount = jitters.get(key)
+            if amount:
+                geometry.facets(base.data, amount, f"{spec['seed']}:{name}")
         refs[name] = base
         instances = by_id[name] = [base]
         for i in range(1, node.get("repeat", {}).get("n", 1)):
@@ -221,8 +244,20 @@ def metrics(objects, limit):
     return stats
 
 
+def expose_bsdf():
+    """Toon materials keep a Principled node off the output; connect it for bakes and GLB."""
+    for mat in bpy.data.materials:
+        if not mat.use_nodes:
+            continue
+        tree = mat.node_tree
+        bsdf = tree.nodes.get("Principled BSDF")
+        output = next((n for n in tree.nodes if n.type == "OUTPUT_MATERIAL"), None)
+        if bsdf and output and not any(l.from_node == bsdf for l in output.inputs["Surface"].links):
+            tree.links.new(bsdf.outputs[0], output.inputs["Surface"])
+
+
 def bake_textures(scene, spec, refs):
-    """Optional albedo bake for UV spheres, once per source, shared by copies."""
+    """Optional albedo bake of patterned materials, once per source, shared by copies."""
     scene.cycles.samples = 1
     scene.cycles.use_adaptive_sampling = False
     scene.cycles.use_denoising = False
@@ -233,6 +268,11 @@ def bake_textures(scene, spec, refs):
         bpy.ops.object.select_all(action="DESELECT")
         obj.select_set(True)
         bpy.context.view_layer.objects.active = obj
+        if not obj.data.uv_layers:
+            bpy.ops.object.mode_set(mode="EDIT")
+            bpy.ops.mesh.select_all(action="SELECT")
+            bpy.ops.uv.smart_project(island_margin=0.02)
+            bpy.ops.object.mode_set(mode="OBJECT")
         # Only copies linked to this mesh should pick up its UV texture.
         mat = obj.data.materials[0].copy()
         obj.data.materials[0] = mat
@@ -256,6 +296,7 @@ def export_geometry(scene, spec, refs, objects, formats, folder):
     if "stl" in formats:
         bpy.ops.wm.stl_export(filepath=str(folder / "scene.stl"), export_selected_objects=True)
     if {"glb", "html"}.intersection(formats):
+        expose_bsdf()
         bake_textures(scene, spec, refs)
         bpy.ops.object.select_all(action="DESELECT")
         for obj in objects:
@@ -282,6 +323,7 @@ def export_geometry(scene, spec, refs, objects, formats, folder):
             export_apply=True, export_animations=animated, export_animation_mode="SCENE",
             export_anim_scene_split_object=False, export_anim_slide_to_zero=True,
             export_frame_range=True, export_optimize_animation_size=True, export_force_sampling=True,
+            export_vertex_color="ACTIVE", export_all_vertex_colors=False,
         )
 
 
@@ -353,7 +395,9 @@ def run(job, folder):
         raise ValueError("não há geometria de modelo para exportar")
     hulls = []
     if spec["outline"] and stats["triangles"] and {"preview", "png", "mp4", "blend"}.intersection(formats):
-        hulls = studio.ink(objects, stats["bounds"], spec["outline"])
+        cam = spec["camera"]
+        look = refs[cam["look"]].matrix_world.translation if isinstance(cam["look"], str) else Vector(cam["look"])
+        hulls = studio.ink(objects, (Vector(cam["p"]) - look).length, cam["lens"], spec["outline"])
     if "preview" in formats:
         if not stats["triangles"]:
             raise ValueError("não há geometria de modelo para a prévia")

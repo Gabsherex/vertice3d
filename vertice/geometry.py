@@ -79,8 +79,61 @@ def tube(name, o):
     return mesh
 
 
+def horn(name, o):
+    """Rings along a circular arc in the XZ plane; radius goes from radius to top."""
+    n, rings, length = o["segments"], o["rings"], o["length"]
+    bend = math.radians(o["curve"])
+    vertices, faces, loops = [], [], []
+    for i in range(rings + 1):
+        t = i / rings
+        theta = bend * t
+        if abs(bend) < 1e-6:
+            centre, side = (0, 0, length * t), (1, 0, 0)
+        else:
+            arc = length / bend
+            centre = (arc * (1 - math.cos(theta)), 0, arc * math.sin(theta))
+            side = (math.cos(theta), 0, -math.sin(theta))
+        radius = o["radius"] + (o["top"] - o["radius"]) * t
+        if i == rings and radius == 0:
+            loops.append([len(vertices)])
+            vertices.append(centre)
+            break
+        loop = []
+        for k in range(n):
+            a = math.tau * k / n
+            c, d = radius * math.cos(a), radius * math.sin(a)
+            loop.append(len(vertices))
+            vertices.append((centre[0] + c * side[0], centre[1] + d, centre[2] + c * side[2]))
+        loops.append(loop)
+    faces.append(list(reversed(loops[0])))
+    for a, b in zip(loops, loops[1:]):
+        for k in range(n):
+            j = (k + 1) % n
+            if len(b) == 1:
+                faces.append([a[k], a[j], b[0]])
+            else:
+                faces.append([a[k], a[j], b[j], b[k]])
+    if len(loops[-1]) > 1:
+        faces.append(loops[-1])
+    return surface(name, vertices, faces)
+
+
+def facets(mesh, amount, seed):
+    """Per-face brightness variation stored as the 'jitter' colour attribute."""
+    import random
+    rng = random.Random(seed)
+    layer = mesh.color_attributes.new("jitter", "BYTE_COLOR", "CORNER")
+    for poly in mesh.polygons:
+        v = 1 - amount * rng.random()
+        for index in poly.loop_indices:
+            layer.data[index].color = (v, v, v, 1)
+    mesh.color_attributes.active_color = layer
+
+
 def geometry(name, o):
     kind = o["type"]
+    if kind == "horn":
+        return horn(name, o)
     if kind == "mesh":
         return surface(name, o["vertices"], o["faces"])
     if kind == "tube":
@@ -153,6 +206,13 @@ def shape(name, o, refs):
             mod.use_relative_offset = False
             mod.use_constant_offset = True
             mod.constant_offset_displace = spec["step"]
+        elif op == "displace":
+            noise = bpy.data.textures.new(name + ".noise", "CLOUDS")
+            noise.noise_scale = spec["scale"]
+            mod = add(op, "DISPLACE")
+            mod.texture = noise
+            mod.texture_coords = "LOCAL"
+            mod.strength = spec["strength"]
         else:
             mod = add(op, "BOOLEAN")
             mod.operation = {"subtract": "DIFFERENCE", "intersect": "INTERSECT", "union": "UNION"}[op]

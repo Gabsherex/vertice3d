@@ -79,6 +79,15 @@ class ContractTests(unittest.TestCase):
         self.assert_issue("schema", {"style": "anime", **scene()})
         self.assert_issue("schema", {"outline": -1, **scene()})
 
+    def test_horn_displace_and_textures(self):
+        validate({"lowpoly": True, "objects": {"h": {"type": "horn", "curve": -45,
+                  "mods": [{"op": "displace", "strength": 0.1}]}}})
+        self.assert_issue("schema", {"objects": {"h": {"type": "horn", "rings": 0}}})
+        mats = {"m": {"pattern": "cracks"}}
+        validate({"mats": mats, "objects": {"b": {"type": "box", "mat": "m", "texture": 256}}})
+        self.assert_issue("texture", {"objects": {"b": {"type": "box", "texture": 256}}})
+        self.assert_issue("schema", {"mats": {"m": {"jitter": 2}}, "objects": {"b": {"type": "box"}}})
+
     def test_preview_and_html_planning(self):
         plan = api.check(scene(), ["preview"], "draft")["plan"]
         self.assertEqual(plan["preview_mp_samples"], 4 * 256 * 256 * 4 / 1e6)
