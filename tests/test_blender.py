@@ -15,7 +15,10 @@ from vertice import api
 from vertice.contract import Issue
 
 ROOT = Path(__file__).resolve().parents[1]
-BLENDER = shutil.which(os.environ.get("BLENDER", "blender"))
+try:
+    BLENDER = api.runtime()
+except Issue:
+    BLENDER = None
 
 
 def gltf(path):
@@ -24,6 +27,18 @@ def gltf(path):
     if (magic, version, length, kind) != (b"glTF", 2, len(data), b"JSON"):
         raise ValueError("invalid GLB")
     return json.loads(data[20:20 + chunk])
+
+
+def vec3(path, doc, index):
+    """Read a float VEC3 accessor from the GLB binary chunk."""
+    data = Path(path).read_bytes()
+    json_length = struct.unpack_from("<I", data, 12)[0]
+    binary = data[20 + json_length + 8:]
+    accessor = doc["accessors"][index]
+    view = doc["bufferViews"][accessor["bufferView"]]
+    start = view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
+    floats = struct.unpack_from(f"<{3 * accessor['count']}f", binary, start)
+    return [floats[i:i + 3] for i in range(0, len(floats), 3)]
 
 
 @unittest.skipUnless(BLENDER, "Blender unavailable")
@@ -115,3 +130,38 @@ class EngineTests(unittest.TestCase):
             self.assertEqual(reused["mp_samples"], 0)
             with self.assertRaises(Issue):
                 api.build(scene, self.out, ["png"], frame=2, budget=0)
+
+    def test_preview_toon_outline_html_and_overshoot(self):
+        scene = {
+            "frames": 24, "style": "toon", "outline": 2, "render": {"size": [64, 48], "samples": 1},
+            "mats": {"steel": {"color": "#9aa3a8", "metal": 0.9, "rough": 0.2}},
+            "objects": {
+                "jump": {"type": "group", "ease": "back", "keys": {"p": [[1, 0, 0, 0], [25, 0, 0, 1]]}},
+                "pawn": {"type": "lathe", "parent": "jump", "mat": "steel",
+                         "profile": [[0, 0], [0.5, 0], [0.2, 0.6], [0.3, 1], [0, 1.1]]},
+                "ball": {"type": "sphere", "parent": "jump", "radius": 0.3, "p": [0, 0, 1.3]},
+            },
+        }
+        output = api.build(scene, self.out, ["stats", "preview", "png", "glb", "html"], frame=1)
+        files = {k: Path(v) for k, v in output["files"].items()}
+        self.assertEqual(struct.unpack_from(">II", files["preview"].read_bytes(), 16), (512, 512))
+        self.assertEqual(struct.unpack_from(">II", files["png"].read_bytes(), 16), (64, 48))
+        # The outline is a render effect: geometry and exports are unchanged.
+        plain = api.build({**scene, "outline": 0, "style": "pbr"}, self.out, ["stats"])
+        self.assertEqual(output["stats"]["triangles"], plain["stats"]["triangles"])
+        doc = gltf(files["glb"])
+        self.assertNotIn("outline", [m["name"] for m in doc["materials"]])
+        # back easing goes below the start and above the end (anticipation and overshoot).
+        animation = doc["animations"][0]
+        channel = next(c for c in animation["channels"] if c["target"]["path"] == "translation")
+        heights = vec3(files["glb"], doc, animation["samplers"][channel["sampler"]]["output"])
+        # glTF is Y-up: Blender Z is the second component.
+        self.assertLess(min(v[1] for v in heights), -0.01)
+        self.assertGreater(max(v[1] for v in heights), 1.01)
+        html = files["html"].read_text()
+        self.assertIn('"toon": true', html)
+        self.assertIn("OutlineEffect", html)
+        glb = files["glb"].read_bytes()
+        import base64
+        self.assertIn(base64.b64encode(glb[:300]).decode()[:200], html)
+

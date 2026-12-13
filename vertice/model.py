@@ -18,6 +18,8 @@ Track = Annotated[
 ]
 Segments = Annotated[int, Field(ge=3, le=256)]
 Count = Annotated[int, Field(ge=2, le=512)]
+Bezier = Annotated[list[Annotated[float, Field(ge=-10, le=10)]], Field(min_length=4, max_length=4)]
+Ease = Literal["linear", "smooth", "step", "back", "out-back", "in-back"] | Bezier
 
 
 class Strict(BaseModel):
@@ -89,8 +91,14 @@ class Transform(Strict):
     s: Size | Length = 1
     parent: Id | None = None
     keys: dict[Literal["p", "r", "s"], Track] = {}
-    ease: Literal["linear", "smooth", "step"] = "linear"
+    ease: Ease = "linear"
     spin: Vec | None = None
+
+    @model_validator(mode="after")
+    def bezier_time(self):
+        if isinstance(self.ease, list) and not (0 <= self.ease[0] <= 1 and 0 <= self.ease[2] <= 1):
+            raise ValueError("ease cubic-bezier: x1 e x2 devem estar entre 0 e 1")
+        return self
 
 
 class Group(Transform):
@@ -253,3 +261,5 @@ class Scene(Strict):
     objects: dict[Id, Node] = Field(min_length=1, max_length=1024)
     fx: Effects = Effects()
     render: Render = Render()
+    style: Literal["pbr", "toon"] = "pbr"
+    outline: float = Field(0, ge=0, le=10)

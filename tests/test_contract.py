@@ -68,6 +68,36 @@ class ContractTests(unittest.TestCase):
         self.assert_issue("animation", scene(spin=[0, 0, 10], keys={"r": [[1, 0, 0, 0], [2, 0, 0, 1]]}))
         self.assert_issue("scale", scene(keys={"s": [[1, 1, 1, 1], [2, 0, 1, 1]]}))
 
+    def test_easing_and_style(self):
+        for ease in ("back", "out-back", "in-back", "smooth", [0.68, -0.55, 0.27, 1.55]):
+            validate(scene(ease=ease, keys={"p": [[1, 0, 0, 0], [9, 0, 0, 1]]}))
+        payload = self.assert_issue("schema", scene(ease=[1.2, 0, 0.5, 1]))
+        self.assertEqual(payload["path"], "/objects/box")
+        self.assert_issue("schema", scene(ease=[0.1, 0.2, 0.3]))
+        self.assert_issue("schema", scene(ease="elastic"))
+        validate({"style": "toon", "outline": 2, **scene()})
+        self.assert_issue("schema", {"style": "anime", **scene()})
+        self.assert_issue("schema", {"outline": -1, **scene()})
+
+    def test_preview_and_html_planning(self):
+        plan = api.check(scene(), ["preview"], "draft")["plan"]
+        self.assertEqual(plan["preview_mp_samples"], 4 * 256 * 256 * 4 / 1e6)
+        self.assertEqual(plan["mp_samples"], plan["preview_mp_samples"])
+        final = api.check(scene(), ["preview"], "final")["plan"]
+        self.assertEqual(final["preview_mp_samples"], 4 * 256 * 256 * 8 / 1e6)
+        atlas = api.read(ROOT / "examples" / "atlas.json")
+        self.assertEqual(api.check(atlas, ["html"], budget=1)["plan"]["bake_pixels"], 512**2 + 256**2)
+
+    def test_runtime_selection(self):
+        with patch.dict("os.environ", {"BLENDER": "/nao/existe/blender"}):
+            with self.assertRaises(Issue):
+                api.runtime()
+        with patch.dict("os.environ", {"VERTICE_PYTHON": "python3"}, clear=False), \
+                patch("shutil.which", side_effect=lambda name: None if name == "blender" else "/usr/bin/" + name):
+            import os
+            os.environ.pop("BLENDER", None)
+            self.assertEqual(api.runtime()[0], "bpy")
+
     def test_planning_without_blender(self):
         with patch("vertice.api.engine_id", side_effect=AssertionError):
             result = api.check(scene(), ["png", "mp4"], "draft", budget=1)
