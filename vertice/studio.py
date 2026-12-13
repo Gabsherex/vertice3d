@@ -17,8 +17,61 @@ def color(hex_rgb):
 TOON = None
 
 
+def paint(tree, spec, rgb, crisp):
+    """Base colour socket: flat colour or procedural pattern between color and second."""
+    base = tree.nodes.new("ShaderNodeRGB")
+    base.outputs[0].default_value = rgb
+    pattern = spec.get("pattern")
+    if not pattern:
+        return base.outputs[0], None
+    second = (*color(spec["second"]), 1)
+    if pattern in ("dots", "cracks"):
+        tex = tree.nodes.new("ShaderNodeTexVoronoi")
+        tex.inputs["Scale"].default_value = spec["frequency"]
+        if pattern == "cracks":
+            tex.feature = "DISTANCE_TO_EDGE"
+        tex.inputs["Randomness"].default_value = 0.85
+        fac, edge = tex.outputs["Distance"], 0.32 if pattern == "dots" else 0.035
+        first, last = second, rgb
+    else:
+        bands = pattern == "bands"
+        tex = tree.nodes.new("ShaderNodeTexWave" if bands else "ShaderNodeTexNoise")
+        tex.inputs["Scale"].default_value = spec["frequency"]
+        if bands:
+            tex.bands_direction = "Z"
+            if not crisp:
+                tex.inputs["Distortion"].default_value = 4
+                tex.inputs["Detail Scale"].default_value = 2
+        else:
+            tex.inputs["Detail"].default_value = 4
+        fac, edge, first, last = tex.outputs["Fac"], 0.5, rgb, second
+    ramp = tree.nodes.new("ShaderNodeValToRGB")
+    low, high = ramp.color_ramp.elements
+    low.color, high.color = first, last
+    if crisp or pattern in ("dots", "cracks"):
+        ramp.color_ramp.interpolation = "CONSTANT"
+        high.position = edge
+    else:
+        low.position, high.position = 0.18, 0.82
+    tree.links.new(fac, ramp.inputs[0])
+    return ramp.outputs[0], tex
+
+
+def jitter(tree, socket):
+    """Multiply by the per-face 'jitter' colour attribute (low-poly look)."""
+    attr = tree.nodes.new("ShaderNodeVertexColor")
+    attr.layer_name = "jitter"
+    mix = tree.nodes.new("ShaderNodeMix")
+    mix.data_type, mix.blend_type = "RGBA", "MULTIPLY"
+    mix.inputs["Factor"].default_value = 1
+    tree.links.new(socket, mix.inputs[6])
+    tree.links.new(attr.outputs["Color"], mix.inputs[7])
+    return mix.outputs[2]
+
+
 def toon(mat, spec, rgb):
-    """Cel shading for Cycles: bands from normal . light, flat emission, no noise."""
+    """Cel shading for Cycles: soft bands from normal . light, cool shadows,
+    a rim light on the silhouette and a highlight on shiny materials."""
     tree = mat.node_tree
     tree.nodes.clear()
     geo = tree.nodes.new("ShaderNodeNewGeometry")
@@ -32,43 +85,51 @@ def toon(mat, spec, rgb):
     ramp = tree.nodes.new("ShaderNodeValToRGB")
     ramp.color_ramp.interpolation = "CONSTANT"
     shadow, light = ramp.color_ramp.elements
-    shadow.position, shadow.color = 0, (0.42, 0.42, 0.46, 1)
-    light.position, light.color = 0.5, (0.78, 0.78, 0.8, 1)
-    full = ramp.color_ramp.elements.new(0.66)
-    full.color = (1, 1, 1, 1)
+    shadow.position, shadow.color = 0, (0.5, 0.47, 0.62, 1)
+    light.position, light.color = 0.45, (0.8, 0.78, 0.86, 1)
+    ramp.color_ramp.elements.new(0.62).color = (1, 1, 1, 1)
     if spec.get("metal", 0) > 0.5 or spec.get("rough", 0.36) < 0.25:
-        shine = ramp.color_ramp.elements.new(0.9)
-        shine.color = (1.6, 1.6, 1.6, 1)
+        ramp.color_ramp.elements.new(0.9).color = (1.7, 1.7, 1.7, 1)
     tree.links.new(remap.outputs["Result"], ramp.inputs[0])
-    base = tree.nodes.new("ShaderNodeRGB")
-    base.outputs[0].default_value = rgb
-    paint = base.outputs[0]
-    if spec.get("pattern"):
-        tex = tree.nodes.new("ShaderNodeTexWave" if spec["pattern"] == "bands" else "ShaderNodeTexNoise")
-        tex.inputs["Scale"].default_value = spec["frequency"]
-        pattern = tree.nodes.new("ShaderNodeValToRGB")
-        pattern.color_ramp.interpolation = "CONSTANT"
-        low, high = pattern.color_ramp.elements
-        low.color, high.color = rgb, (*color(spec["second"]), 1)
-        high.position = 0.5
-        tree.links.new(tex.outputs["Fac"], pattern.inputs[0])
-        paint = pattern.outputs[0]
+    colour, _ = paint(tree, spec, rgb, crisp=True)
+    flat = colour
+    if spec.get("jitter"):
+        colour = jitter(tree, colour)
     mix = tree.nodes.new("ShaderNodeMix")
-    mix.data_type = "RGBA"
-    mix.blend_type = "MULTIPLY"
+    mix.data_type, mix.blend_type = "RGBA", "MULTIPLY"
     mix.inputs["Factor"].default_value = 1
-    tree.links.new(paint, mix.inputs[6])
+    tree.links.new(colour, mix.inputs[6])
     tree.links.new(ramp.outputs["Color"], mix.inputs[7])
+    # Rim: lighten the outer silhouette a little, like a back light.
+    weight = tree.nodes.new("ShaderNodeLayerWeight")
+    weight.inputs["Blend"].default_value = 0.35
+    rim = tree.nodes.new("ShaderNodeValToRGB")
+    rim.color_ramp.interpolation = "CONSTANT"
+    off, on = rim.color_ramp.elements
+    off.color, on.color, on.position = (0, 0, 0, 1), (0.16, 0.15, 0.13, 1), 0.82
+    tree.links.new(weight.outputs["Facing"], rim.inputs[0])
+    add = tree.nodes.new("ShaderNodeMix")
+    add.data_type, add.blend_type = "RGBA", "ADD"
+    add.inputs["Factor"].default_value = 1
+    tree.links.new(mix.outputs[2], add.inputs[6])
+    tree.links.new(rim.outputs["Color"], add.inputs[7])
     emit = tree.nodes.new("ShaderNodeEmission")
     emit.inputs["Strength"].default_value = 1 + spec.get("emit", 0)
-    tree.links.new(mix.outputs[2], emit.inputs["Color"])
+    tree.links.new(add.outputs[2], emit.inputs["Color"])
     out = tree.nodes.new("ShaderNodeOutputMaterial")
     tree.links.new(emit.outputs[0], out.inputs["Surface"])
     mat.cycles.emission_sampling = "NONE"
-    # Keep a Principled node off the output so GLB export still finds the base color.
+    # Off the output: lets GLB export and texture bakes read the painted colour.
     bsdf = tree.nodes.new("ShaderNodeBsdfPrincipled")
     bsdf.name = "Principled BSDF"
     bsdf.inputs["Base Color"].default_value = rgb
+    bsdf.inputs["Metallic"].default_value = spec.get("metal", 0)
+    bsdf.inputs["Roughness"].default_value = spec.get("rough", 0.36)
+    if spec.get("emit"):
+        bsdf.inputs["Emission Color"].default_value = rgb
+        bsdf.inputs["Emission Strength"].default_value = spec["emit"]
+    if spec.get("pattern"):
+        tree.links.new(flat, bsdf.inputs["Base Color"])
     return mat
 
 
@@ -92,32 +153,26 @@ def material(name, spec):
         bsdf.inputs["Emission Strength"].default_value = spec["emit"]
         # Many small decorative emitters would otherwise dominate light sampling.
         mat.cycles.emission_sampling = "NONE"
-    if spec.get("pattern") or spec.get("bump"):
-        bands = spec.get("pattern") == "bands"
-        tex = tree.nodes.new("ShaderNodeTexWave" if bands else "ShaderNodeTexNoise")
-        tex.inputs["Scale"].default_value = spec["frequency"]
-        tex.inputs["Detail"].default_value = 4
-        tex.location = (-820, 120)
-        if bands:
-            tex.bands_direction = "Z"
-            tex.inputs["Distortion"].default_value = 4
-            tex.inputs["Detail Scale"].default_value = 2
-        if spec.get("pattern"):
-            ramp = tree.nodes.new("ShaderNodeValToRGB")
-            ramp.location = (-480, 300)
-            low, high = ramp.color_ramp.elements
-            low.color = rgb
-            high.color = (*color(spec["second"]), 1)
-            low.position, high.position = 0.18, 0.82
-            tree.links.new(tex.outputs["Fac"], ramp.inputs[0])
-            tree.links.new(ramp.outputs[0], bsdf.inputs["Base Color"])
-        if spec.get("bump"):
-            bump = tree.nodes.new("ShaderNodeBump")
-            bump.location = (-480, -80)
-            bump.inputs["Strength"].default_value = spec["bump"]
-            bump.inputs["Distance"].default_value = 0.04
-            tree.links.new(tex.outputs["Fac"], bump.inputs["Height"])
-            tree.links.new(bump.outputs[0], bsdf.inputs["Normal"])
+    tex = None
+    if spec.get("pattern"):
+        colour, tex = paint(tree, spec, rgb, crisp=False)
+        if spec.get("jitter"):
+            colour = jitter(tree, colour)
+        tree.links.new(colour, bsdf.inputs["Base Color"])
+    elif spec.get("jitter"):
+        base = tree.nodes.new("ShaderNodeRGB")
+        base.outputs[0].default_value = rgb
+        tree.links.new(jitter(tree, base.outputs[0]), bsdf.inputs["Base Color"])
+    if spec.get("bump"):
+        if tex is None:
+            tex = tree.nodes.new("ShaderNodeTexNoise")
+            tex.inputs["Scale"].default_value = spec["frequency"]
+        bump = tree.nodes.new("ShaderNodeBump")
+        bump.inputs["Strength"].default_value = spec["bump"]
+        bump.inputs["Distance"].default_value = 0.04
+        out = tex.outputs.get("Fac") or tex.outputs["Distance"]
+        tree.links.new(out, bump.inputs["Height"])
+        tree.links.new(bump.outputs[0], bsdf.inputs["Normal"])
     return mat
 
 
@@ -178,12 +233,12 @@ def setup(scene, spec, plan):
         composite(scene, spec)
 
 
-def ink(objects, bounds, width):
+def ink(objects, distance, lens, width):
     """Cartoon outline by inverted hull: an outward shell with flipped normals,
     black where it faces the camera's far side and invisible elsewhere.
     Returns the modifiers so that geometry exports can remove them."""
-    lo, hi = Vector(bounds[0]), Vector(bounds[1])
-    thickness = width * 0.01 * max((hi - lo).length / 2, 1e-3)
+    # Constant width on screen: proportional to camera distance over focal length.
+    thickness = width * 0.0018 * distance * 50 / lens
     mat = bpy.data.materials.new("outline")
     mat.use_nodes = True
     tree = mat.node_tree

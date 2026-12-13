@@ -99,6 +99,8 @@ def estimate(o, previous):
         triangles = sum(len(face) - 2 for face in o["faces"])
     elif kind == "tube":
         triangles = len(o["points"]) * (o["resolution"] if o["curved"] else 1) * 32 + 32
+    elif kind == "horn":
+        triangles = 2 * n * o["rings"] + 2 * n
     else:
         triangles = {
             "group": 0, "plane": 2, "box": 12, "sphere": 2 * n * (max(n // 2, 3) - 1),
@@ -111,7 +113,8 @@ def estimate(o, previous):
             triangles += 2 * previous[mod["with_id"]]
         else:
             triangles *= {"bevel": 1 + 3 * mod.get("segments", 0), "mirror": 2, "shell": 3,
-                          "subdiv": 4 ** mod.get("levels", 0), "array": mod.get("n", 1)}[mod["op"]]
+                          "subdiv": 4 ** mod.get("levels", 0), "array": mod.get("n", 1),
+                          "displace": 1}[mod["op"]]
         if triangles > MAX_TRIS:
             break
     return triangles
@@ -171,7 +174,7 @@ def validate(raw):
         if "texture" in o:
             material = scene["mats"].get(mat)
             if o["role"] != "model" or not isinstance(material, dict) or "pattern" not in material:
-                raise Issue("texture", "use texture em esfera do modelo com material pattern", path)
+                raise Issue("texture", "use texture numa forma do modelo com material pattern", path)
         if "spin" in o and "r" in o["keys"]:
             raise Issue("animation", "use spin ou keys.r", path)
         for key, track in o["keys"].items():

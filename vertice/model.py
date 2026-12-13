@@ -31,10 +31,11 @@ class Material(Strict):
     metal: Unit = 0
     rough: Unit = 0.36
     emit: float = Field(0, ge=0, le=1000)
-    pattern: Literal["noise", "bands"] | None = None
+    pattern: Literal["noise", "bands", "dots", "cracks"] | None = None
     second: Hex = "#ffffff"
     frequency: Length = 5
     bump: Unit = 0
+    jitter: Unit | None = None
 
 
 class Bevel(Strict):
@@ -70,7 +71,14 @@ class Array(Strict):
     step: Vec
 
 
-Modifier = Annotated[Bevel | Subdivision | Shell | Mirror | Boolean | Array, Field(discriminator="op")]
+class Displace(Strict):
+    op: Literal["displace"]
+    strength: float = Field(0.05, ge=-10, le=10)
+    scale: Length = 0.3
+
+
+Modifier = Annotated[Bevel | Subdivision | Shell | Mirror | Boolean | Array | Displace,
+                     Field(discriminator="op")]
 
 
 class Repeat(Strict):
@@ -111,6 +119,7 @@ class Shape(Transform):
     mods: list[Modifier] = Field(default_factory=list, max_length=8)
     repeat: Repeat | None = None
     role: Literal["model", "stage", "tool"] = "model"
+    texture: Literal[128, 256, 512, 1024] | None = None
 
 
 class Box(Shape):
@@ -120,7 +129,6 @@ class Box(Shape):
 
 class Sphere(Shape):
     type: Literal["sphere"]
-    texture: Literal[128, 256, 512, 1024] | None = None
     radius: Length = 1
     segments: Segments = 48
 
@@ -189,6 +197,17 @@ class Mesh(Shape):
     )
 
 
+class Horn(Shape):
+    """Tapered tube along a circular arc, bending towards local +X."""
+    type: Literal["horn"]
+    radius: Length = 0.1
+    top: float = Field(0, ge=0, le=10000)
+    length: Length = 1
+    curve: float = Field(60, ge=-720, le=720)
+    segments: Segments = 24
+    rings: int = Field(12, ge=1, le=256)
+
+
 class Instance(Transform):
     type: Literal["instance"]
     of: Id
@@ -209,7 +228,7 @@ class Particles(Transform):
 
 Node = Annotated[
     Group | Box | Sphere | Ico | Cylinder | Cone | Torus | Plane | Lathe | Extrude
-    | Tube | Mesh | Instance | Particles,
+    | Tube | Mesh | Horn | Instance | Particles,
     Field(discriminator="type"),
 ]
 
@@ -263,3 +282,4 @@ class Scene(Strict):
     render: Render = Render()
     style: Literal["pbr", "toon"] = "pbr"
     outline: float = Field(0, ge=0, le=10)
+    lowpoly: bool = False

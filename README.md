@@ -109,20 +109,24 @@ O único campo obrigatório na raiz é `objects`. O eixo vertical é Z, a unidad
 
 | Campo | Significado |
 |---|---|
-| `type` | `box`, `sphere`, `ico`, `cylinder`, `cone`, `plane`, `torus`, `extrude`, `lathe`, `tube`, `mesh`, `group`, `instance` ou `particles` |
+| `type` | `box`, `sphere`, `ico`, `cylinder`, `cone`, `plane`, `torus`, `extrude`, `lathe`, `tube`, `horn`, `mesh`, `group`, `instance` ou `particles` |
 | `p`, `r`, `s` | posição XYZ, rotação Euler XYZ e escala positiva (vetor ou escalar), locais ao `parent` |
-| `mat` | cor direta ou ID em `mats`. O material aceita `color`, `metal`, `rough`, `emit`, `pattern` (`noise` ou `bands`), `second`, `frequency` e `bump` |
+| `mat` | cor direta ou ID em `mats`. O material aceita `color`, `metal`, `rough`, `emit`, `pattern` (`noise`, `bands`, `dots` ou `cracks`), `second`, `frequency`, `bump` e `jitter` |
 | `role` | `model` por padrão. `stage` participa do render e do BLEND. `tool` é um operando booleano invisível no render. Ambos ficam fora das exportações de geometria |
-| `mods` | sequência ordenada de `bevel`, `shell`, `subdiv`, `array`, `mirror`, `union`, `intersect` ou `subtract`. Operações booleanas referenciam `with_id` |
+| `mods` | sequência ordenada de `bevel`, `shell`, `subdiv`, `array`, `mirror`, `displace` (relevo de ruído com `strength` e `scale`), `union`, `intersect` ou `subtract`. Operações booleanas referenciam `with_id` |
 | `repeat` | inclui a peça original nas `n` cópias, com `step` XYZ ou `arc` em graus em torno de Z do pai. No arco, a cópia i gira i × arc / n |
 | `instance` | `of` referencia uma forma existente, compartilha a malha e copia os modificadores. Pode ter material e transformação próprios |
 | `keys` | trilhas de `p`, `r` ou `s`. Cada chave é `[quadro,x,y,z]`. `ease` aceita `linear`, `smooth`, `step`, os presets `back`, `out-back`, `in-back` ou uma curva CSS `[x1,y1,x2,y2]` (x entre 0 e 1; y fora de 0–1 gera antecipação e overshoot) |
 | `spin` | soma uma rotação XYZ até o quadro `frames+1` para fechar um ciclo. Use um grupo pai para animar conjuntos repetidos |
 | `particles` | pontos 3D instanciados com `n`, `spread`, `velocity`, `gravity` em Z, `radius` e `life` em quadros. A raiz `seed` controla a distribuição |
 
+`horn` é um tubo afunilado ao longo de um arco: `radius` na base, `top` na ponta, `length`, `curve` em graus (dobra para +X local), `segments` e `rings`. Serve para chifres, chamas, caudas e pontas de chapéu dobradas.
+
 `lathe.profile` recebe pares [raio, altura] ordenados de baixo para cima. Passe pelo eixo nas pontas para formar tampas ou use `closed:true` para fechar um perfil anular. `extrude.points` define um polígono simples XY centralizado em Z. `tube.points` recebe posições 3D e aceita `curved` e `closed`. O fechamento é implícito, sem repetir o primeiro ponto. Em `mesh`, cada face referencia índices a partir de zero, em ordem anti-horária vista do exterior.
 
-`style:"toon"` troca o sombreamento realista por faixas chapadas de cel shading, iluminadas pela primeira luz, com as cores hex exatas e fundo na cor de `world`. `outline` (0 a 10) desenha um contorno de tinta por casco invertido nos renders (PNG, MP4, prévia e BLEND). O contorno nunca entra nas estatísticas nem nas exportações de geometria.
+`lowpoly:true` deixa as faces chapadas e aplica `jitter` 0,12 por padrão: cada face recebe um tom levemente diferente, gravado como cor de vértice e exportado no GLB (`COLOR_0`). `jitter` no material ajusta ou desliga (0). Padrões `dots` (pintas) e `cracks` (rachaduras) usam `second` como cor das pintas ou linhas. Com `texture` (128 a 1024) em qualquer forma com padrão, a cor é assada numa textura do GLB.
+
+`style:"toon"` troca o sombreamento realista por faixas chapadas de cel shading, iluminadas pela primeira luz, com as cores hex exatas e fundo na cor de `world`. `outline` (0 a 10) desenha um contorno de tinta por casco invertido, com largura constante na tela (proporcional à distância da câmera) nos renders (PNG, MP4, prévia e BLEND). O contorno nunca entra nas estatísticas nem nas exportações de geometria.
 
 O tempo vai de 1 a `frames` (48 por padrão), a `fps` quadros/s (24 por padrão). A câmera aceita posição, `look` como vetor ou ID rastreado, `lens` em mm, `ortho`, `fstop` e `path`. Luzes podem ser `area`, `point` ou `sun`. A cena já inclui iluminação de estúdio se `lights` for omitido. `fx.glow` é o limiar de brilho, `fx.mist` controla névoa por profundidade e `fx.blur` é a abertura temporal em quadros.
 
@@ -130,7 +134,7 @@ O tempo vai de 1 a `frames` (48 por padrão), a `fps` quadros/s (24 por padrão)
 
 - `stats` mede vértices, triângulos, limites XYZ globais e faces degeneradas após modificadores. `boundary_edges` conta arestas com uma face. `nonmanifold_edges` conta arestas com quantidade de faces diferente de dois, incluindo as abertas. É um diagnóstico topológico parcial. Autointerseções, orientação e tolerâncias de fabricação exigem verificação específica.
 - `blend` guarda a cena nativa com câmera, luzes, materiais, modificadores e efeitos. `png` grava o quadro escolhido, com alfa opcional. `mp4` grava H.264 sem áudio e sem transparência.
-- `glb` reúne as transformações em um clipe, inclui a pose de fechamento e usa materiais PBR. Para preservar o padrão de cor numa esfera, defina `texture` como 128, 256, 512 ou 1024. Outros padrões usam a cor base. Relevo procedural, iluminação do estúdio, névoa e brilho de composição permanecem no BLEND e nos renders. Mantenha operandos booleanos fixos em relação à peça ao animar, pois a malha no GLB é estática.
+- `glb` reúne as transformações em um clipe, inclui a pose de fechamento e usa materiais PBR. Para preservar um padrão de cor, defina `texture` como 128, 256, 512 ou 1024 na forma. Sem `texture`, o padrão vira a cor base. Relevo procedural, iluminação do estúdio, névoa e brilho de composição permanecem no BLEND e nos renders. Mantenha operandos booleanos fixos em relação à peça ao animar, pois a malha no GLB é estática.
 - `preview` grava `preview.png` (512 × 512) com quatro vistas automáticas do modelo inteiro: frente, três quartos, lado e de cima. A câmera se enquadra sozinha pelos limites da geometria. É a verificação visual mais barata para um agente: uma imagem pequena no lugar de vários renders. Custa 4 × 256² × até 8 amostras.
 - `html` grava `scene.html`: uma página Three.js autônoma com o GLB embutido em base64, controles de órbita e a animação tocando. Com `style:"toon"` usa `MeshToonMaterial` e com `outline` usa `OutlineEffect`. Carrega o three.js 0.170 do jsDelivr.
 - `obj` inclui `scene.mtl` na mesma pasta. `stl` é binário e não registra a unidade física. Ambos exportam o quadro escolhido.
