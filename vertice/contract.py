@@ -11,7 +11,8 @@ from .model import Scene
 MAX_BYTES = 2_000_000
 MAX_TRIS = 3_000_000
 MAX_NODES = 2048
-FORMATS = ("stats", "glb", "blend", "obj", "stl", "png", "mp4")
+FORMATS = ("stats", "glb", "blend", "obj", "stl", "png", "mp4", "preview", "html")
+PREVIEW = (4, 256, 8)  # views, square side in px, max samples
 PROFILES = {"draft": (480, 4), "standard": (1280, 48), "final": (4096, 1024)}
 DEFAULT_BUDGET = 300  # million pixel samples per build
 
@@ -229,8 +230,11 @@ def plan(scene, formats=("stats",), quality="draft", frame=1, budget=DEFAULT_BUD
     samples = min(sample_cap, render["samples"])
     frames = int("png" in formats) + (scene["frames"] if "mp4" in formats else 0)
     texels = 0
-    if "glb" in formats:
+    if {"glb", "html"}.intersection(formats):
         texels = sum(o.get("texture", 0) ** 2 for o in scene["objects"].values())
-    cost = math.prod(size) * samples * frames + texels
+    views, side, preview_cap = PREVIEW
+    preview = views * side * side * min(samples, preview_cap) if "preview" in formats else 0
+    cost = math.prod(size) * samples * frames + texels + preview
     return {"profile": quality, "size": size, "samples": samples, "render_frames": frames, "bake_pixels": texels,
+            "preview_mp_samples": preview / 1e6,
             "mp_samples": cost / 1e6, "within_budget": cost <= budget * 1e6}

@@ -26,6 +26,27 @@ def rotation(degrees):
     return tuple(map(math.radians, degrees))
 
 
+# CSS-style cubic-bezier presets: x1, y1, x2, y2. y outside 0..1 gives overshoot.
+EASES = {"back": (0.68, -0.55, 0.27, 1.55), "out-back": (0.34, 1.56, 0.64, 1),
+         "in-back": (0.36, 0, 0.66, -0.56)}
+
+
+def bezier(curve, x1, y1, x2, y2):
+    """Apply one cubic-bezier to every segment, like CSS timing functions."""
+    points = curve.keyframe_points
+    for key in points:
+        key.interpolation = "BEZIER"
+        key.handle_left_type = key.handle_right_type = "FREE"
+    for a, b in zip(points, points[1:]):
+        (f0, v0), (f1, v1) = a.co, b.co
+        df, dv = f1 - f0, v1 - v0
+        a.handle_right = (f0 + x1 * df, v0 + y1 * dv)
+        b.handle_left = (f0 + x2 * df, v0 + y2 * dv)
+    first, last = points[0], points[-1]
+    first.handle_left = (first.co[0] - 1, first.co[1])
+    last.handle_right = (last.co[0] + 1, last.co[1])
+
+
 def animate(obj, tracks, ease="linear", cycle=False):
     for prop, keys in tracks.items():
         attr = {"p": "location", "r": "rotation_euler", "s": "scale"}[prop]
@@ -33,9 +54,13 @@ def animate(obj, tracks, ease="linear", cycle=False):
             setattr(obj, attr, rotation(values) if prop == "r" else values)
             obj.keyframe_insert(data_path=attr, frame=frame)
     if tracks:
+        curve_ease = EASES.get(ease, ease) if isinstance(ease, (str, list)) else ease
         for curve in obj.animation_data.action.fcurves:
             if cycle:
                 curve.modifiers.new("CYCLES")
+            if isinstance(curve_ease, (list, tuple)):
+                bezier(curve, *curve_ease)
+                continue
             for key in curve.keyframe_points:
                 key.interpolation = {"linear": "LINEAR", "smooth": "BEZIER", "step": "CONSTANT"}[ease]
                 if ease == "smooth":
@@ -230,7 +255,7 @@ def export_geometry(scene, spec, refs, objects, formats, folder):
         bpy.ops.wm.obj_export(filepath=str(folder / "scene.obj"), export_selected_objects=True)
     if "stl" in formats:
         bpy.ops.wm.stl_export(filepath=str(folder / "scene.stl"), export_selected_objects=True)
-    if "glb" in formats:
+    if {"glb", "html"}.intersection(formats):
         bake_textures(scene, spec, refs)
         bpy.ops.object.select_all(action="DESELECT")
         for obj in objects:
@@ -240,6 +265,9 @@ def export_geometry(scene, spec, refs, objects, formats, folder):
             if mat.use_nodes:
                 tree = mat.node_tree
                 bsdf = tree.nodes.get("Principled BSDF")
+                output = next((n for n in tree.nodes if n.type == "OUTPUT_MATERIAL"), None)
+                if bsdf and output and not any(l.from_node == bsdf for l in output.inputs["Surface"].links):
+                    tree.links.new(bsdf.outputs[0], output.inputs["Surface"])  # toon: export base colour
                 if bsdf:
                     for socket in ("Base Color", "Normal"):
                         for link in list(bsdf.inputs[socket].links):
@@ -257,6 +285,61 @@ def export_geometry(scene, spec, refs, objects, formats, folder):
         )
 
 
+def preview(scene, bounds, folder, samples, layout):
+    """Contact sheet with four automatic views of the whole model (2 x 2, 256 px each)."""
+    import numpy
+    views, side, cap = layout
+    lo, hi = Vector(bounds[0]), Vector(bounds[1])
+    center, radius = (lo + hi) / 2, max((hi - lo).length / 2, 1e-3)
+    data = bpy.data.cameras.new("preview")
+    data.lens = 50
+    data.clip_end = 10000
+    cam = bpy.data.objects.new("camera.preview", data)
+    scene.collection.objects.link(cam)
+    distance = radius / math.sin(math.atan(18 / data.lens)) * 1.08
+    render, saved = scene.render, (scene.camera, scene.render.resolution_x, scene.render.resolution_y,
+                                   scene.cycles.samples, scene.render.filepath)
+    scene.camera = cam
+    render.resolution_x = render.resolution_y = side
+    render.image_settings.file_format = "PNG"
+    render.image_settings.color_mode = "RGBA"
+    scene.cycles.samples = min(samples, cap)
+    sheet = numpy.zeros((2 * side, 2 * side, 4), dtype=numpy.float32)
+    # Front, three-quarter, right side, high three-quarter.
+    for i, (azimuth, elevation) in enumerate([(-90, 12), (-45, 25), (0, 12), (-60, 62)][:views]):
+        az, el = math.radians(azimuth), math.radians(elevation)
+        direction = Vector((math.cos(el) * math.cos(az), math.cos(el) * math.sin(az), math.sin(el)))
+        cam.location = center + direction * distance
+        cam.rotation_euler = (-direction).to_track_quat("-Z", "Y").to_euler()
+        render.filepath = str(folder / f"view{i}.png")
+        bpy.ops.render.render(write_still=True)
+        image = bpy.data.images.load(render.filepath)
+        pixels = numpy.empty(side * side * 4, dtype=numpy.float32)
+        image.pixels.foreach_get(pixels)
+        bpy.data.images.remove(image)
+        row, col = 1 - i // 2, i % 2  # image rows start at the bottom
+        sheet[row * side:(row + 1) * side, col * side:(col + 1) * side] = pixels.reshape(side, side, 4)
+    out = bpy.data.images.new("preview", width=2 * side, height=2 * side, alpha=True)
+    out.pixels.foreach_set(sheet.ravel())
+    out.filepath_raw = str(folder / "preview.png")
+    out.file_format = "PNG"
+    out.save()
+    scene.camera, render.resolution_x, render.resolution_y, scene.cycles.samples, render.filepath = saved
+    bpy.data.objects.remove(cam, do_unlink=True)
+
+
+def write_html(spec, folder, refs):
+    import viewer
+    cam = spec["camera"]
+    target = cam["look"]
+    if isinstance(target, str):
+        target = list(refs[target].matrix_world.translation)
+    lights = list(spec["lights"].values())
+    light = lights[0]["p"] if lights else [-4, -4, 6]
+    text = viewer.page((folder / "scene.glb").read_bytes(), spec, cam["p"], target, light)
+    (folder / "scene.html").write_text(text, encoding="utf8")
+
+
 def run(job, folder):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
@@ -266,8 +349,15 @@ def run(job, folder):
     camera(scene, spec["camera"], refs)
     scene.frame_set(job["frame"])
     stats = metrics(objects, job["max_tris"])
-    if not stats["triangles"] and set(formats) - {"stats", "png", "mp4", "blend"}:
+    if not stats["triangles"] and set(formats) - {"stats", "png", "mp4", "blend", "preview"}:
         raise ValueError("não há geometria de modelo para exportar")
+    hulls = []
+    if spec["outline"] and stats["triangles"] and {"preview", "png", "mp4", "blend"}.intersection(formats):
+        hulls = studio.ink(objects, stats["bounds"], spec["outline"])
+    if "preview" in formats:
+        if not stats["triangles"]:
+            raise ValueError("não há geometria de modelo para a prévia")
+        preview(scene, stats["bounds"], folder, job["plan"]["samples"], job["preview"])
     if job.get("target"):
         target = by_id[job["target"]]
         subtree = {item for obj in target for item in [obj, *obj.children_recursive]}
@@ -292,8 +382,13 @@ def run(job, folder):
         bpy.ops.render.render(animation=True)
         scene.frame_set(job["frame"])
     denoise = scene.cycles.use_denoising
-    if {"glb", "obj", "stl"}.intersection(formats):
+    for obj, mod in hulls:  # outlines are a render effect, never exported geometry
+        obj.modifiers.remove(mod)
+    if {"glb", "obj", "stl", "html"}.intersection(formats):
         export_geometry(scene, spec, refs, objects, formats, folder)
+    if "html" in formats:
+        scene.frame_set(1)
+        write_html(spec, folder, refs)
     return {"stats": stats, "blender": bpy.app.version_string,
             "denoise": denoise}
 

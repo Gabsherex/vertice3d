@@ -26,6 +26,15 @@ python -m vertice check examples/flange.json
 python -m vertice build examples/flange.json --to stats,stl --budget 0
 ```
 
+### Sem o executável do Blender (módulo `bpy`)
+
+Em ambientes de nuvem ou sem interface, o Blender pode rodar como módulo Python. Use Python 3.11 e instale `python -m pip install '.[bpy]'` (ou `pip install bpy==4.3.0`). O Vértice escolhe o motor nesta ordem: `BLENDER` (executável), `VERTICE_PYTHON` (um Python com `bpy`), `blender` no PATH e, por último, o próprio Python atual se ele importar `bpy`.
+
+```sh
+uv venv -p 3.11 .venv && uv pip install -p .venv/bin/python '.[bpy]'
+VERTICE_PYTHON=.venv/bin/python python -m vertice build examples/flange.json --to stats,stl --budget 0
+```
+
 Após a instalação, o comando `vertice` equivale a `python -m vertice`. Os comandos de trabalho escrevem uma resposta JSON em stdout. Sucesso retorna código 0 e erros retornam 2 com `error`, `message` e, quando aplicável, `path`. Os logs de progresso do Blender ficam fora do contexto da IA.
 
 ## Fluxo curto para agentes
@@ -38,8 +47,9 @@ vertice edit roda.json '{"objects":{"aro":{"type":"torus","tube":0.15,"mat":"#08
 vertice get roda.json /objects/aro/tube
 vertice edit roda.json '{"objects":{"aro":{"tube":0.2,"spin":[360,0,0]}}}'
 
-# Avaliar a malha sem gerar pixels e só então pedir uma saída
+# Avaliar a malha sem gerar pixels, conferir 4 vistas numa imagem e só então pedir uma saída
 vertice build roda.json --target aro --frame 12
+vertice build roda.json --to preview
 vertice check roda.json --to png,glb --quality auto --budget 2
 vertice build roda.json --to png,glb --quality auto --budget 2
 ```
@@ -70,6 +80,7 @@ As quatro ferramentas são `guide`, `get`, `edit` e `build`. Cada `name` identif
 | Ferramenta | Exemplo de argumentos |
 |---|---|
 | `guide` | `{"topic":"shapes"}` |
+| `build` | `{"name":"demo","formats":"preview"}` |
 | `edit` | `{"name":"demo","rev":"new","patch":{"objects":{"a":{"type":"box"}}}}` |
 | `get` | `{"name":"demo","pointer":"/objects/a"}` |
 | `build` | `{"name":"demo","formats":"stats,glb","check":true}` |
@@ -105,11 +116,13 @@ O único campo obrigatório na raiz é `objects`. O eixo vertical é Z, a unidad
 | `mods` | sequência ordenada de `bevel`, `shell`, `subdiv`, `array`, `mirror`, `union`, `intersect` ou `subtract`. Operações booleanas referenciam `with_id` |
 | `repeat` | inclui a peça original nas `n` cópias, com `step` XYZ ou `arc` em graus em torno de Z do pai. No arco, a cópia i gira i × arc / n |
 | `instance` | `of` referencia uma forma existente, compartilha a malha e copia os modificadores. Pode ter material e transformação próprios |
-| `keys` | trilhas de `p`, `r` ou `s`. Cada chave é `[quadro,x,y,z]`. `ease` aceita `linear`, `smooth` ou `step` |
+| `keys` | trilhas de `p`, `r` ou `s`. Cada chave é `[quadro,x,y,z]`. `ease` aceita `linear`, `smooth`, `step`, os presets `back`, `out-back`, `in-back` ou uma curva CSS `[x1,y1,x2,y2]` (x entre 0 e 1; y fora de 0–1 gera antecipação e overshoot) |
 | `spin` | soma uma rotação XYZ até o quadro `frames+1` para fechar um ciclo. Use um grupo pai para animar conjuntos repetidos |
 | `particles` | pontos 3D instanciados com `n`, `spread`, `velocity`, `gravity` em Z, `radius` e `life` em quadros. A raiz `seed` controla a distribuição |
 
 `lathe.profile` recebe pares [raio, altura] ordenados de baixo para cima. Passe pelo eixo nas pontas para formar tampas ou use `closed:true` para fechar um perfil anular. `extrude.points` define um polígono simples XY centralizado em Z. `tube.points` recebe posições 3D e aceita `curved` e `closed`. O fechamento é implícito, sem repetir o primeiro ponto. Em `mesh`, cada face referencia índices a partir de zero, em ordem anti-horária vista do exterior.
+
+`style:"toon"` troca o sombreamento realista por faixas chapadas de cel shading, iluminadas pela primeira luz, com as cores hex exatas e fundo na cor de `world`. `outline` (0 a 10) desenha um contorno de tinta por casco invertido nos renders (PNG, MP4, prévia e BLEND). O contorno nunca entra nas estatísticas nem nas exportações de geometria.
 
 O tempo vai de 1 a `frames` (48 por padrão), a `fps` quadros/s (24 por padrão). A câmera aceita posição, `look` como vetor ou ID rastreado, `lens` em mm, `ortho`, `fstop` e `path`. Luzes podem ser `area`, `point` ou `sun`. A cena já inclui iluminação de estúdio se `lights` for omitido. `fx.glow` é o limiar de brilho, `fx.mist` controla névoa por profundidade e `fx.blur` é a abertura temporal em quadros.
 
@@ -118,6 +131,8 @@ O tempo vai de 1 a `frames` (48 por padrão), a `fps` quadros/s (24 por padrão)
 - `stats` mede vértices, triângulos, limites XYZ globais e faces degeneradas após modificadores. `boundary_edges` conta arestas com uma face. `nonmanifold_edges` conta arestas com quantidade de faces diferente de dois, incluindo as abertas. É um diagnóstico topológico parcial. Autointerseções, orientação e tolerâncias de fabricação exigem verificação específica.
 - `blend` guarda a cena nativa com câmera, luzes, materiais, modificadores e efeitos. `png` grava o quadro escolhido, com alfa opcional. `mp4` grava H.264 sem áudio e sem transparência.
 - `glb` reúne as transformações em um clipe, inclui a pose de fechamento e usa materiais PBR. Para preservar o padrão de cor numa esfera, defina `texture` como 128, 256, 512 ou 1024. Outros padrões usam a cor base. Relevo procedural, iluminação do estúdio, névoa e brilho de composição permanecem no BLEND e nos renders. Mantenha operandos booleanos fixos em relação à peça ao animar, pois a malha no GLB é estática.
+- `preview` grava `preview.png` (512 × 512) com quatro vistas automáticas do modelo inteiro: frente, três quartos, lado e de cima. A câmera se enquadra sozinha pelos limites da geometria. É a verificação visual mais barata para um agente: uma imagem pequena no lugar de vários renders. Custa 4 × 256² × até 8 amostras.
+- `html` grava `scene.html`: uma página Three.js autônoma com o GLB embutido em base64, controles de órbita e a animação tocando. Com `style:"toon"` usa `MeshToonMaterial` e com `outline` usa `OutlineEffect`. Carrega o three.js 0.170 do jsDelivr.
 - `obj` inclui `scene.mtl` na mesma pasta. `stl` é binário e não registra a unidade física. Ambos exportam o quadro escolhido.
 - São aceitos até 2 MB por JSON, 1.024 objetos declarados, 2.048 após expansão, 3 milhões de triângulos estimados e 3.600 quadros. O custo dos modificadores é aproximado. A contagem real do modelo é conferida após a avaliação. A cena é reconstruída em um processo com scripts automáticos desativados e sem código fornecido pelo agente.
 

@@ -6,11 +6,12 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
-from .contract import DEFAULT_BUDGET, MAX_BYTES, MAX_TRIS, Issue, decode, digest, plan, validate
+from .contract import DEFAULT_BUDGET, MAX_BYTES, MAX_TRIS, PREVIEW, Issue, decode, digest, plan, validate
 
 HERE = Path(__file__).resolve().parent
 
@@ -104,24 +105,52 @@ def check(raw, formats=("stats",), quality="draft", frame=1, budget=DEFAULT_BUDG
     return {"ok": True, **summary, "plan": estimate}
 
 
+def runtime():
+    """Blender binary, or a Python interpreter that can import the bpy module.
+
+    Order: BLENDER (binary), VERTICE_PYTHON (Python with bpy), blender on PATH,
+    then the current interpreter when bpy is importable."""
+    explicit = os.environ.get("BLENDER")
+    if explicit:
+        binary = shutil.which(explicit)
+        if not binary:
+            raise Issue("blender", f"BLENDER não encontrado: {explicit}")
+        return "blender", Path(binary).resolve()
+    python = os.environ.get("VERTICE_PYTHON")
+    if python:
+        found = shutil.which(python)
+        if not found:
+            raise Issue("blender", f"VERTICE_PYTHON não encontrado: {python}")
+        return "bpy", Path(found)
+    binary = shutil.which("blender")
+    if binary:
+        return "blender", Path(binary).resolve()
+    import importlib.util
+    if importlib.util.find_spec("bpy"):
+        return "bpy", Path(sys.executable)
+    raise Issue("blender", "instale o Blender 4.3, defina BLENDER=/caminho/blender "
+                "ou use um Python com o módulo bpy (pip install bpy==4.3.0, VERTICE_PYTHON=...)")
+
+
 def engine_id():
-    binary = shutil.which(os.environ.get("BLENDER", "blender"))
-    if not binary:
-        raise Issue("blender", "instale o Blender 4.3 ou defina BLENDER=/caminho/blender")
-    binary = Path(binary).resolve()
+    mode, binary = runtime()
     stat = binary.stat()
     code = hashlib.sha256()
-    for script in ("engine.py", "studio.py", "geometry.py", "api.py"):
+    for script in ("engine.py", "studio.py", "geometry.py", "api.py", "viewer.py"):
         code.update((HERE / script).read_bytes())
-    return str(binary), [str(binary), stat.st_size, stat.st_mtime_ns, code.hexdigest()]
+    return (mode, str(binary)), [mode, str(binary), stat.st_size, stat.st_mtime_ns, code.hexdigest()]
 
 
 def worker(binary, folder, job, timeout):
+    mode, binary = binary
     path = folder / "job.json"
     # Keep the topological ordering of objects. Sorted JSON is only for fingerprints.
     path.write_text(json.dumps(job, allow_nan=False), encoding="utf8")
-    args = [binary, "--background", "--factory-startup", "--disable-autoexec",
-            "--python-exit-code", "1", "--python", str(HERE / "engine.py"), "--", str(path)]
+    if mode == "bpy":
+        args = [binary, str(HERE / "engine.py"), "--", str(path)]
+    else:
+        args = [binary, "--background", "--factory-startup", "--disable-autoexec",
+                "--python-exit-code", "1", "--python", str(HERE / "engine.py"), "--", str(path)]
     env = dict(os.environ, BLENDER_USER_CONFIG=str(folder / "config"),
                BLENDER_USER_EXTENSIONS=str(folder / "extensions"))
     log = folder / "blender.log"
@@ -154,6 +183,8 @@ def filenames(fmt):
         return []
     if fmt == "obj":
         return ["scene.obj", "scene.mtl"]
+    if fmt == "preview":
+        return ["preview.png"]
     return ["scene." + fmt]
 
 
@@ -204,9 +235,9 @@ def build(raw, out="out", formats=("stats",), quality="draft", frame=1, budget=D
 
     def destination(fmt):
         key = [scene_id, fmt]
-        if fmt not in ("glb", "mp4"):
+        if fmt not in ("glb", "mp4", "html"):
             key.append(frame)
-        if fmt in ("png", "mp4", "blend"):
+        if fmt in ("png", "mp4", "blend", "preview"):
             key += [estimate["size"], estimate["samples"]]
         if fmt == "stats":
             key.append(target)
@@ -230,7 +261,8 @@ def build(raw, out="out", formats=("stats",), quality="draft", frame=1, budget=D
                 raise Issue("budget", "reduza a qualidade, dimensões ou duração",
                             needed=cost, budget=budget, unit="MP-samples")
             job = {"scene": scene, "formats": missing, "plan": work, "frame": frame,
-                   "target": target if "stats" in missing else None, "max_tris": MAX_TRIS}
+                   "target": target if "stats" in missing else None, "max_tris": MAX_TRIS,
+                   "preview": list(PREVIEW)}
             with tempfile.TemporaryDirectory(dir=root) as tmp:
                 result = worker(binary, Path(tmp), job, timeout)
                 for fmt in missing:
@@ -246,6 +278,6 @@ def build(raw, out="out", formats=("stats",), quality="draft", frame=1, budget=D
         files = {fmt: str(folder / filenames(fmt)[0]) for fmt, folder in locations.items() if fmt != "stats"}
         if files:
             reply["files"] = files
-        if {"png", "mp4", "blend"}.intersection(formats):
+        if {"png", "mp4", "blend", "preview"}.intersection(formats):
             reply.update(profile=estimate["profile"], size=estimate["size"], samples=estimate["samples"], denoise=result["denoise"])
         return reply
