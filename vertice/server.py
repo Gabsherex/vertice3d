@@ -52,7 +52,7 @@ def create_server(root, max_budget=DEFAULT_BUDGET):
     @app.tool(name="build", structured_output=False)
     def build(name: str, formats: str = "stats", quality: str = "draft", frame: int = 1,
               target: str | None = None, check: bool = False, budget: float | None = None) -> str:
-        """Comma-separated stats,glb,blend,obj,stl,png,mp4. check=true estimates only. Budget in MP-samples."""
+        """Comma-separated stats,glb,blend,obj,stl,png,mp4,preview,html. check=true estimates only. Budget in MP-samples."""
         def execute():
             raw = api.read(path(name))
             opts = dict(formats=formats.split(","), quality=quality, frame=frame, target=target,

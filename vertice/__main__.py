@@ -8,6 +8,8 @@ from . import api
 from .contract import DEFAULT_BUDGET, MAX_BYTES, Issue, decode, encode
 from .guide import guide
 from .model import Scene
+from .rigs import PRESETS
+from .templates import template
 
 
 class Parser(argparse.ArgumentParser):
@@ -20,6 +22,7 @@ def parser():
     sub = p.add_subparsers(dest="op", required=True)
     sub.add_parser("guide").add_argument("topic", nargs="?", default="start")
     sub.add_parser("schema")
+    sub.add_parser("template").add_argument("preset", choices=PRESETS)
     get = sub.add_parser("get")
     get.add_argument("scene")
     get.add_argument("pointer", nargs="?")
@@ -51,6 +54,8 @@ def stdin():
 def dispatch(args):
     if args.op == "guide":
         return guide(args.topic)
+    if args.op == "template":
+        return template(args.preset)
     if args.op == "schema":
         return Scene.model_json_schema()
     if args.op == "mcp":

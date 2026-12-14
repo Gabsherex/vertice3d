@@ -11,6 +11,7 @@ from mathutils import Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import armature
 import geometry
 import studio
 
@@ -29,6 +30,7 @@ def rotation(degrees):
 # CSS-style cubic-bezier presets: x1, y1, x2, y2. y outside 0..1 gives overshoot.
 EASES = {"back": (0.68, -0.55, 0.27, 1.55), "out-back": (0.34, 1.56, 0.64, 1),
          "in-back": (0.36, 0, 0.66, -0.56)}
+CHANNELS = {"p": "location", "r": "rotation_euler", "s": "scale"}
 
 
 def bezier(curve, x1, y1, x2, y2):
@@ -49,13 +51,18 @@ def bezier(curve, x1, y1, x2, y2):
 
 def animate(obj, tracks, ease="linear", cycle=False):
     for prop, keys in tracks.items():
-        attr = {"p": "location", "r": "rotation_euler", "s": "scale"}[prop]
+        attr = CHANNELS[prop]
         for frame, *values in keys:
             setattr(obj, attr, rotation(values) if prop == "r" else values)
             obj.keyframe_insert(data_path=attr, frame=frame)
     if tracks:
-        curve_ease = EASES.get(ease, ease) if isinstance(ease, (str, list)) else ease
-        for curve in obj.animation_data.action.fcurves:
+        curve_ease = EASES.get(ease, ease) if isinstance(ease, str) else ease
+        # An armature and all PoseBones share an action. Easing belongs only
+        # to channels written by this call.
+        paths = {obj.path_from_id(CHANNELS[k]) for k in tracks}
+        for curve in obj.id_data.animation_data.action.fcurves:
+            if curve.data_path not in paths:
+                continue
             if cycle:
                 curve.modifiers.new("CYCLES")
             if isinstance(curve_ease, (list, tuple)):
@@ -144,7 +151,13 @@ def populate(spec):
 
     for name, node in spec["objects"].items():
         kind = node["type"]
-        if kind in ("group", "particles"):
+        if kind == "armature":
+            base = armature.create(name, node)
+            for key, pose in node["pose"].items():
+                bone = base.pose.bones[key]
+                bone.rotation_mode = "XYZ"
+                place(bone, pose, refs, spec["frames"])
+        elif kind in ("group", "particles"):
             base = empty(name)
         elif kind == "instance":
             base = refs[node["of"]].copy()
@@ -177,6 +190,11 @@ def populate(spec):
             instances.extend(particles(name, base, node, spec, get_mat(node["mat"])))
         if node.get("role", "model") == "model":
             export.extend(instances)
+    # Instances are copied before binding, so the source rig cannot leak into a copy.
+    for name, node in spec["objects"].items():
+        if "skin" in node:
+            for obj in by_id[name]:
+                armature.bind(obj, refs[node["skin"]["rig"]], node["skin"])
     return refs, export, by_id
 
 
@@ -211,6 +229,11 @@ def camera(scene, settings, refs):
 def metrics(objects, limit):
     graph = bpy.context.evaluated_depsgraph_get()
     stats = dict(meshes=0, vertices=0, triangles=0, boundary_edges=0, nonmanifold_edges=0, degenerate=0)
+    rigs = [obj for obj in objects if obj.type == "ARMATURE"]
+    if rigs:
+        stats["armatures"] = len(rigs)
+        stats["bones"] = sum(len(rig.data.bones) for rig in rigs)
+        stats["skinned_meshes"] = sum(obj.type == "MESH" and obj.find_armature() is not None for obj in objects)
     lo, hi = [math.inf] * 3, [-math.inf] * 3
     topology = {}
     for obj in objects:
@@ -320,7 +343,8 @@ def export_geometry(scene, spec, refs, objects, formats, folder):
         scene.frame_set(1)
         bpy.ops.export_scene.gltf(
             filepath=str(folder / "scene.glb"), export_format="GLB", use_selection=True,
-            export_apply=True, export_animations=animated, export_animation_mode="SCENE",
+            export_apply=True, export_skins=True, export_rest_position_armature=False,
+            export_animations=animated, export_animation_mode="SCENE",
             export_anim_scene_split_object=False, export_anim_slide_to_zero=True,
             export_frame_range=True, export_optimize_animation_size=True, export_force_sampling=True,
             export_vertex_color="ACTIVE", export_all_vertex_colors=False,
@@ -391,7 +415,8 @@ def run(job, folder):
     camera(scene, spec["camera"], refs)
     scene.frame_set(job["frame"])
     stats = metrics(objects, job["max_tris"])
-    if not stats["triangles"] and set(formats) - {"stats", "png", "mp4", "blend", "preview"}:
+    if not stats["triangles"] and ({"obj", "stl"}.intersection(formats) or
+                                  (not stats.get("bones") and {"glb", "html"}.intersection(formats))):
         raise ValueError("não há geometria de modelo para exportar")
     hulls = []
     if spec["outline"] and stats["triangles"] and {"preview", "png", "mp4", "blend"}.intersection(formats):

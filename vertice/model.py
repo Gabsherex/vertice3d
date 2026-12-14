@@ -93,19 +93,60 @@ class Repeat(Strict):
         return self
 
 
-class Transform(Strict):
+class Pose(Strict):
     p: Vec = [0, 0, 0]
     r: Vec = [0, 0, 0]
     s: Size | Length = 1
-    parent: Id | None = None
     keys: dict[Literal["p", "r", "s"], Track] = {}
     ease: Ease = "linear"
-    spin: Vec | None = None
 
     @model_validator(mode="after")
     def bezier_time(self):
         if isinstance(self.ease, list) and not (0 <= self.ease[0] <= 1 and 0 <= self.ease[2] <= 1):
             raise ValueError("ease cubic-bezier: x1 e x2 devem estar entre 0 e 1")
+        return self
+
+
+class Transform(Pose):
+    parent: Id | None = None
+    spin: Vec | None = None
+
+
+class Bone(Strict):
+    """Rest coordinates in the armature's space. Roll is in degrees."""
+    head: Vec
+    tail: Vec
+    parent: Id | None = None
+    roll: Coord = 0
+    deform: bool = True
+
+
+Preset = Literal["human", "quadruped", "bird", "face"]
+
+
+class Armature(Transform):
+    type: Literal["armature"]
+    preset: Preset | None = None
+    face: bool = True
+    bones: dict[Id, Bone] = Field(default_factory=dict, max_length=256)
+    pose: dict[Id, Pose] = Field(default_factory=dict, max_length=256)
+
+
+Weight = Annotated[float, Field(gt=0, le=1)]
+Influences = Annotated[dict[Id, Weight], Field(min_length=1, max_length=4)]
+
+
+class Skin(Strict):
+    """One rigid bone, explicit weights in vertex order, or nearest segments."""
+    rig: Id
+    bone: Id | None = None
+    weights: list[Influences] | None = Field(None, min_length=3, max_length=50000)
+    auto: list[Id] | None = Field(None, min_length=1, max_length=256)
+
+    @model_validator(mode="after")
+    def one_method(self):
+        if sum(x is not None for x in (self.bone, self.weights, self.auto)) > 1:
+            raise ValueError("escolha apenas um entre bone, weights e auto")
         return self
 
 
@@ -118,6 +159,7 @@ class Shape(Transform):
     smooth: bool | None = None
     mods: list[Modifier] = Field(default_factory=list, max_length=8)
     repeat: Repeat | None = None
+    skin: Skin | None = None
     role: Literal["model", "stage", "tool"] = "model"
     texture: Literal[128, 256, 512, 1024] | None = None
 
@@ -213,6 +255,7 @@ class Instance(Transform):
     of: Id
     mat: Id | Hex | None = None
     repeat: Repeat | None = None
+    skin: Skin | None = None
 
 
 class Particles(Transform):
@@ -227,7 +270,7 @@ class Particles(Transform):
 
 
 Node = Annotated[
-    Group | Box | Sphere | Ico | Cylinder | Cone | Torus | Plane | Lathe | Extrude
+    Armature | Group | Box | Sphere | Ico | Cylinder | Cone | Torus | Plane | Lathe | Extrude
     | Tube | Mesh | Horn | Instance | Particles,
     Field(discriminator="type"),
 ]

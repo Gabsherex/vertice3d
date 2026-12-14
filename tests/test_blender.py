@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 from vertice import api
 from vertice.contract import Issue
+from vertice.templates import template
 
 ROOT = Path(__file__).resolve().parents[1]
 try:
@@ -29,16 +30,16 @@ def gltf(path):
     return json.loads(data[20:20 + chunk])
 
 
-def vec3(path, doc, index):
-    """Read a float VEC3 accessor from the GLB binary chunk."""
+def float_vectors(path, doc, index, components=3):
+    """Read a packed float vector accessor from the GLB binary chunk."""
     data = Path(path).read_bytes()
     json_length = struct.unpack_from("<I", data, 12)[0]
     binary = data[20 + json_length + 8:]
     accessor = doc["accessors"][index]
     view = doc["bufferViews"][accessor["bufferView"]]
     start = view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
-    floats = struct.unpack_from(f"<{3 * accessor['count']}f", binary, start)
-    return [floats[i:i + 3] for i in range(0, len(floats), 3)]
+    floats = struct.unpack_from(f"<{components * accessor['count']}f", binary, start)
+    return [floats[i:i + components] for i in range(0, len(floats), components)]
 
 
 @unittest.skipUnless(BLENDER, "Blender unavailable")
@@ -47,6 +48,77 @@ class EngineTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.out = self.tmp.name
+
+    def test_skinned_animation_and_normalized_weights(self):
+        raw = api.read(ROOT / "examples" / "armature.json")
+        raw["objects"]["ribbon"]["skin"]["weights"][2] = {"base": 1, "tip": 1}
+        result = api.build(raw, self.out, ["stats", "blend", "glb", "html"], frame=25)
+        stats, files = result["stats"], result["files"]
+        self.assertEqual((stats["armatures"], stats["bones"], stats["skinned_meshes"]), (1, 2, 2))
+        self.assertAlmostEqual(stats["bounds"][1][0], math.sin(math.pi / 3) + .18, places=5)
+        self.assertIn('"rigs":', Path(files["html"]).read_text())
+        doc = gltf(files["glb"])
+        nodes = doc["nodes"]
+        skin = doc["skins"][0]
+        self.assertEqual({nodes[i]["name"] for i in skin["joints"]}, {"base", "tip"})
+        self.assertIn("inverseBindMatrices", skin)
+        ribbon = next(node for node in nodes if node["name"] == "ribbon")
+        self.assertEqual(ribbon["skin"], 0)
+        attrs = doc["meshes"][ribbon["mesh"]]["primitives"][0]["attributes"]
+        self.assertIn("JOINTS_0", attrs)
+        weights = float_vectors(files["glb"], doc, attrs["WEIGHTS_0"], 4)
+        self.assertEqual(weights.count((.5, .5, 0, 0)), 2)
+        self.assertTrue(all(abs(sum(row)-1) < 1e-6 for row in weights))
+        channels = [c["target"] for c in doc["animations"][0]["channels"]]
+        self.assertIn(("tip", "rotation"), [(nodes[c["node"]]["name"], c["path"]) for c in channels])
+
+    def test_static_pose_and_proximity(self):
+        raw = api.read(ROOT / "examples" / "armature.json")
+        objs = raw["objects"]
+        objs["rig"]["pose"] = {"tip": {"r": [0, 0, -60]}}
+        # The ball is translated away from the origin in rest space.
+        objs["ball"]["skin"] = {"rig": "rig", "auto": ["base", "tip"]}
+        objs["ball"]["radius"] = .01
+        result = api.build(raw, self.out, ["stats", "glb"], target="ball")
+        self.assertAlmostEqual(result["stats"]["bounds"][1][0], .876, delta=.002)
+        doc = gltf(result["files"]["glb"])
+        tip = next(n for n in doc["nodes"] if n["name"] == "tip")
+        self.assertAlmostEqual(abs(tip["rotation"][2]), .5)
+        self.assertNotIn("animations", doc)
+
+    def test_mirror_before_skin_and_independent_instances(self):
+        raw = {"objects": {
+            "rig": {"type": "armature", "preset": "face", "pose": {"head": {"p": [1, 0, 0]}}},
+            "lock": {"type": "mesh", "vertices": [[1, 0, 0], [2, 0, 0], [1, 0, 1]], "faces": [[0, 1, 2]],
+                     "mods": [{"op": "mirror"}], "skin": {"rig": "rig", "bone": "head"}},
+            "copy": {"type": "instance", "of": "lock", "p": [0, 3, 0]},
+        }}
+        stats = api.build(raw, self.out)["stats"]
+        self.assertEqual(stats["skinned_meshes"], 1)
+        self.assertEqual(stats["bounds"], [[-2, 0, 0], [3, 3, 1]])
+        lock = api.build(raw, self.out, target="lock")["stats"]
+        self.assertEqual(lock["bounds"], [[-1, 0, 0], [3, 0, 1]])
+
+    def test_both_wing_tips_rise(self):
+        bird = template("bird")
+        for side in ("L", "R"):
+            bounds = api.build(bird, self.out, target="part_wing_tip_" + side, frame=13)["stats"]["bounds"]
+            self.assertGreater(bounds[0][2], .8)
+
+    def test_face_keeps_per_bone_easing_on_shared_action(self):
+        lift = {"p": [[1, 0, 0, 0], [9, 0, .02, 0]]}
+        rig = {"type": "armature", "preset": "face", "pose": {
+            "brow_L": {"keys": lift, "ease": "step"},
+            "brow_R": {"keys": lift, "ease": [.25, .25, .75, .75]}},
+            "keys": {"p": [[1, 0, 0, 0], [9, 2, 0, 0]]}}
+        raw = {"objects": {"rig": rig}}
+        for side in ("L", "R"):
+            raw["objects"][side] = {"type": "box", "s": .01,
+                                    "skin": {"rig": "rig", "bone": "brow_" + side}}
+        lo, hi = api.build(raw, self.out, frame=5)["stats"]["bounds"]
+        self.assertAlmostEqual((hi[0] + lo[0]) / 2, 1)
+        self.assertAlmostEqual(lo[2], -.005)
+        self.assertAlmostEqual(hi[2], .015)
 
     def test_flange_topology_and_cache(self):
         raw = api.read(ROOT / "examples" / "flange.json")
@@ -154,7 +226,7 @@ class EngineTests(unittest.TestCase):
         # back easing goes below the start and above the end (anticipation and overshoot).
         animation = doc["animations"][0]
         channel = next(c for c in animation["channels"] if c["target"]["path"] == "translation")
-        heights = vec3(files["glb"], doc, animation["samplers"][channel["sampler"]]["output"])
+        heights = float_vectors(files["glb"], doc, animation["samplers"][channel["sampler"]]["output"])
         # glTF is Y-up: Blender Z is the second component.
         self.assertLess(min(v[1] for v in heights), -0.01)
         self.assertGreater(max(v[1] for v in heights), 1.01)
