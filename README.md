@@ -16,15 +16,61 @@ O segundo exemplo usa [operações booleanas](examples/flange.json) para criar u
 
 ## Instalação
 
-Ambiente testado com Linux, Python 3.12, Pydantic 2.13, Blender 4.3.2 e MCP 1.29. Para a CLI, basta Python 3.10 ou superior e Pydantic 2.10 ou superior da série 2. A geração requer o executável do Blender 4.3 com Cycles, exportador glTF e suporte a FFmpeg para MP4. O Blender é instalado separadamente. O pacote Python usa o executável encontrado no PATH ou na variável `BLENDER`.
+Para trabalhar com o Codex, consulte as [instruções do projeto e a regra de modelagem de personagens](AGENTS.md). Todo personagem exige uma malha poligonal própria. Uma montagem de primitivas por si só é insuficiente.
+
+Ambiente testado com Linux, Python 3.12, Pydantic 2.13, Blender 4.3.2 e MCP 1.29. Para a CLI, basta Python 3.10 ou superior e Pydantic 2.10 ou superior da série 2. A geração usa o Blender 4.3 em segundo plano, pelo executável ou pelo módulo `bpy`. Para renderização e exportação, confira o suporte a Cycles, glTF e FFmpeg para MP4.
 
 Na pasta do projeto, instale em um ambiente virtual. Para incluir o servidor MCP, use `python -m pip install '.[mcp]'`. Para instalar apenas o núcleo, use `python -m pip install .`. Com as dependências já instaladas, os exemplos também funcionam diretamente da pasta do projeto.
 
 ```sh
 python -m vertice guide
 python -m vertice check examples/flange.json
+```
+
+### Blender no Codex
+
+**1. Verifique o ambiente.** No terminal Linux, execute os comandos abaixo a partir da raiz do projeto, com as dependências do Vértice instaladas.
+
+```sh
+command -v blender
+python -c 'from vertice.api import runtime; print(*runtime())'
+```
+
+O primeiro comando procura o executável no `PATH`. O segundo mostra o motor que o Vértice usará. No Debian 13 do Codex, o resultado testado foi `blender /usr/bin/blender`. Com um executável funcional, siga para o passo 3. Com o módulo `bpy` já configurado, siga direto para o passo 4. Se uma variável apontar para um arquivo inexistente, corrija o caminho antes de repetir o teste.
+
+**2. Instale somente se necessário.** No Debian 13, com acesso administrativo, use o gerenciador de pacotes. A versão instalada depende do repositório da distribuição. Se já estiver como `root`, omita `sudo`.
+
+```sh
+sudo apt-get update
+sudo apt-get install -y --no-install-recommends blender
+```
+
+Sem acesso administrativo, siga a [opção com o módulo Python](#sem-o-executável-do-blender-módulo-bpy).
+
+**No Windows**, baixe o instalador do [site oficial](https://www.blender.org/download/), execute o arquivo e conclua a instalação. No PowerShell, ajuste o caminho à pasta da versão instalada, confira a versão e siga para o passo 4.
+
+```powershell
+$env:BLENDER = 'C:\Program Files\Blender Foundation\Blender 4.3\blender.exe'
+& $env:BLENDER --version
+```
+
+**3. Teste o executável em segundo plano.** Este exemplo usa o caminho confirmado no Debian. Se o Blender estiver em outro local, substitua o caminho pelo resultado de `command -v blender`. O `export` vale para a sessão atual e tem prioridade sobre `VERTICE_PYTHON`.
+
+```sh
+export BLENDER=/usr/bin/blender
+"$BLENDER" --version
+"$BLENDER" -b --factory-startup -t 2 --python-exit-code 1 --python-expr "import bpy; print('Blender OK', bpy.app.version_string)"
+```
+
+O teste imprime `Blender OK` e a versão sem abrir uma janela. Para executar um script, troque `--python-expr` e a expressão por `--python caminho/do/script.py`.
+
+**4. Confirme a integração.** Tanto com o executável quanto com o módulo `bpy`, gere uma peça de teste.
+
+```sh
 python -m vertice build examples/flange.json --to stats,stl --budget 0
 ```
+
+Confira `"ok":true`, a versão em `blender` e o arquivo indicado em `files.stl`. Para abrir uma cena na interface gráfica, use **File → Open**, selecione o arquivo `.blend` e pressione a barra de espaço para reproduzir a animação.
 
 ### Sem o executável do Blender (módulo `bpy`)
 
