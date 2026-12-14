@@ -3,10 +3,12 @@
 import hashlib
 import json
 import math
+import struct
 
 from pydantic import ValidationError
 
 from .model import Scene
+from .rigs import preset_bones
 
 MAX_BYTES = 2_000_000
 MAX_TRIS = 3_000_000
@@ -103,7 +105,7 @@ def estimate(o, previous):
         triangles = 2 * n * o["rings"] + 2 * n
     else:
         triangles = {
-            "group": 0, "plane": 2, "box": 12, "sphere": 2 * n * (max(n // 2, 3) - 1),
+            "armature": 0, "group": 0, "plane": 2, "box": 12, "sphere": 2 * n * (max(n // 2, 3) - 1),
             "cylinder": 4 * n - 4, "cone": 4 * n - 4, "torus": 2 * n * o.get("sides", 0),
             "lathe": 2 * n * len(o.get("profile", [])), "extrude": 4 * len(o.get("points", [])) - 4,
             "ico": 20 * 4 ** (o.get("levels", 1) - 1), "particles": 20 * o.get("n", 0),
@@ -137,6 +139,84 @@ def error_path(raw, location):
     return "/" + "/".join(path)
 
 
+def check_armature(node, path, frames):
+    """Expand the preset once and sort the parent graph before starting Blender."""
+    bones = preset_bones(node["preset"], node["face"]) if "preset" in node else {}
+    bones.update(node["bones"])
+    if not 1 <= len(bones) <= 256:
+        raise Issue("bones", "use um preset ou defina de 1 a 256 ossos", path + "/bones")
+    order, depths, visiting = {}, {}, set()
+
+    def visit(name):
+        if name in order:
+            return depths[name]
+        here = f"{path}/bones/{name}"
+        if name in visiting:
+            raise Issue("cycle", "parentesco circular entre ossos", here + "/parent")
+        if len(visiting) >= 64:
+            raise Issue("limit", "hierarquia excede 64 ossos", here)
+        visiting.add(name)
+        bone = bones[name]
+        # Blender drops very short bones when leaving Edit mode. Check the
+        # precision actually used by EditBone, including large coordinates.
+        head, tail = (struct.unpack("3f", struct.pack("3f", *bone[k])) for k in ("head", "tail"))
+        if math.dist(head, tail) < 1e-5:
+            raise Issue("bone", "comprimento do osso deve ser de pelo menos 0,00001 m", here + "/tail")
+        parent = bone.get("parent")
+        if parent and parent not in bones:
+            raise Issue("reference", f"osso pai inexistente: {parent}", here + "/parent")
+        depth = 1 + (visit(parent) if parent else 0)
+        if depth > 64:
+            raise Issue("limit", "hierarquia excede 64 ossos", here)
+        order[name], depths[name] = bone, depth
+        visiting.remove(name)
+        return depth
+
+    for name in sorted(bones):
+        visit(name)
+    node["bones"] = order
+    for name, pose in node["pose"].items():
+        here = f"{path}/pose/{name}"
+        if name not in bones:
+            raise Issue("reference", f"osso inexistente: {name}", here)
+        for prop, track in pose["keys"].items():
+            check_track(track, f"{here}/keys/{prop}", frames, prop == "s")
+
+
+def check_skin(node, nodes, path):
+    skin = node["skin"]
+    here = path + "/skin"
+    rig = nodes.get(skin["rig"])
+    if not rig or rig["type"] != "armature":
+        raise Issue("reference", "skin.rig deve indicar uma armature", here + "/rig")
+    if node.get("parent", skin["rig"]) != skin["rig"] or node.get("role", "model") != "model":
+        raise Issue("skin", "use uma forma do modelo, com o próprio esqueleto como pai", here)
+    if node["keys"] or "spin" in node:
+        raise Issue("skin", "anime o esqueleto ou os ossos da peça vinculada", here)
+    node["parent"] = skin["rig"]
+    bones = rig["bones"]
+
+    def require_bone(name, field):
+        if name not in bones or not bones[name]["deform"]:
+            raise Issue("reference", f"osso inexistente ou sem deformação: {name}", here + field)
+
+    if "bone" in skin:
+        require_bone(skin["bone"], "/bone")
+    elif "weights" in skin:
+        source = nodes.get(node.get("of")) if node["type"] == "instance" else node
+        if not source or source["type"] != "mesh" or len(skin["weights"]) != len(source["vertices"]):
+            raise Issue("skin", "weights exige uma entrada por vértice de mesh", here + "/weights")
+        for i, row in enumerate(skin["weights"]):
+            for name in row:
+                require_bone(name, f"/weights/{i}/{name}")
+    else:
+        choices = skin.setdefault("auto", [n for n, b in bones.items() if b["deform"]])
+        if not choices or len(set(choices)) != len(choices):
+            raise Issue("skin", "auto exige ossos distintos que deformam a malha", here + "/auto")
+        for i, name in enumerate(choices):
+            require_bone(name, f"/auto/{i}")
+
+
 def validate(raw):
     try:
         scene = Scene.model_validate(raw).model_dump(exclude_none=True)
@@ -146,6 +226,13 @@ def validate(raw):
     if len(encode(raw).encode()) > MAX_BYTES:
         raise Issue("limit", "JSON excede 2 MB")
     nodes = scene["objects"]
+    bone_count = 0
+    for name, node in nodes.items():
+        if node["type"] == "armature":
+            check_armature(node, "/objects/" + name, scene["frames"])
+            bone_count += len(node["bones"])
+            if bone_count > MAX_NODES:
+                raise Issue("limit", "cena excede o limite de ossos", "/objects/" + name)
     camera = scene["camera"]
     if isinstance(camera["look"], str) and camera["look"] not in nodes:
         raise Issue("reference", "alvo inexistente", "/camera/look")
@@ -154,7 +241,8 @@ def validate(raw):
     if "path" in camera:
         check_track(camera["path"], "/camera/path", scene["frames"])
     order, visiting, counts = [], set(), {}
-    total = expanded = 0
+    total = 0
+    expanded = bone_count
 
     def visit(name):
         nonlocal total, expanded
@@ -168,6 +256,8 @@ def validate(raw):
         visiting.add(name)
         o = nodes[name]
         check_geometry(o, path)
+        if "skin" in o:
+            check_skin(o, nodes, path)
         mat = o.get("mat", "#ffffff")
         if not mat.startswith("#") and mat not in scene["mats"]:
             raise Issue("reference", f"material inexistente: {mat}", path + "/mat")
@@ -185,7 +275,7 @@ def validate(raw):
             if target not in nodes:
                 raise Issue("reference", f"objeto inexistente: {target}", path + "/" + field)
             other = nodes[target]
-            if field == "of" and (other["type"] in ("group", "instance", "particles") or other["role"] != "model"):
+            if field == "of" and (other["type"] in ("armature", "group", "instance", "particles") or other["role"] != "model"):
                 raise Issue("reference", "instancie uma forma do modelo", path + "/of")
             if field == "parent" and other.get("role") in ("tool", "stage"):
                 raise Issue("reference", "o pai deve fazer parte do modelo", path + "/parent")
@@ -205,8 +295,11 @@ def validate(raw):
     for name in sorted(nodes):
         visit(name)
     scene["objects"] = {name: nodes[name] for name in order}
-    return scene, {"rev": digest(raw), "objects": len(nodes), "expanded": expanded,
-                   "tri_estimate": total, "frames": scene["frames"]}
+    summary = {"rev": digest(raw), "objects": len(nodes), "expanded": expanded,
+               "tri_estimate": total, "frames": scene["frames"]}
+    if bone_count:
+        summary["bones"] = bone_count
+    return scene, summary
 
 
 def plan(scene, formats=("stats",), quality="draft", frame=1, budget=DEFAULT_BUDGET, target=None):

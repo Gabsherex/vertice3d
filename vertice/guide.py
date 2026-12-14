@@ -2,6 +2,8 @@
 
 from .contract import Issue
 from .model import Scene
+from .rigs import PRESETS, preset_bones
+from .templates import template
 
 GUIDE = {
     "start": {
@@ -9,7 +11,7 @@ GUIDE = {
         "axes": "XYZ, Z up, metres, degrees. p=position r=rotation s=scale. Local to parent.",
         "edit": "JSON Merge Patch. null deletes. Arrays replace. Use rev=new to create only.",
         "workflow": "edit -> check -> stats -> png draft -> glb or final. Use get with /objects/id.",
-        "topics": ["scene", "shapes", "mods", "motion", "studio", "output"],
+        "topics": ["scene", "shapes", "mods", "motion", "rigs", "studio", "output"],
     },
     "scene": {
         "fields": list(Scene.model_fields),
@@ -27,7 +29,7 @@ GUIDE = {
         "tube": "points:[[x,y,z],...],radius,closed,curved,resolution",
         "mesh": "vertices:[[x,y,z],...],faces:[[i,j,k,...],...] zero-based",
         "horn": "radius,top,length,curve (degrees, bends towards +X),segments,rings: horns, flames, tails, bent hat tips",
-        "other": "group, instance, particles",
+        "other": "group, instance, particles, armature (guide rigs)",
     },
     "mods": [{"op": "bevel", "width": 0.03, "segments": 3, "angle": 30},
              {"op": "subdiv", "levels": 1}, {"op": "shell", "thickness": 0.1},
@@ -42,6 +44,20 @@ GUIDE = {
         "cartoon": {"ease": [0.68, -0.55, 0.27, 1.55], "keys": {"s": [[1, 1, 1, 1], [6, 1.2, 1.2, 0.75], [12, 0.85, 0.85, 1.3], [24, 1, 1, 1]]}},
         "particles": {"type": "particles", "n": 24, "spread": [2, 2, 2], "velocity": [0, 0, 1],
                       "gravity": -1, "radius": 0.02, "life": 48, "mat": "glow"},
+    },
+    "rigs": {
+        "presets": list(PRESETS),
+        "discover": "guide bones-human gives rest bones. guide template-human gives an animated scene. Substitute any preset.",
+        "rig": {"type": "armature", "preset": "human", "face": True,
+                "pose": {"jaw": {"keys": {"r": [[1, 0, 0, 0], [25, 12, 0, 0], [49, 0, 0, 0]]}}}},
+        "custom": {"type": "armature", "bones": {"base": {"head": [0, 0, 0], "tail": [0, 0, 1]},
+                   "tip": {"head": [0, 0, 1], "tail": [0, 0, 2], "parent": "base"}}},
+        "bones": "head,tail in armature space. Optional roll degrees, parent and deform. Replace complete preset bones by ID.",
+        "pose": "Bone-local p,r,s,keys,ease relative to rest. +Y along bone. Body presets include face unless face=false.",
+        "skin": "Shape/instance field. rig is the implicit parent. Use bone for rigid, weights for mesh, auto for nearest 2 segments (default all deform bones).",
+        "rigid": {"skin": {"rig": "actor", "bone": "head"}},
+        "automatic": {"skin": {"rig": "actor", "auto": ["forearm_L", "hand_L"]}},
+        "weighted": {"skin": {"rig": "actor", "weights": [{"jaw": 1}, {"jaw": .5, "head": .5}, {"head": 1}]}},
     },
     "studio": {
         "mats": {"gold": {"color": "#d5a769", "rough": 0.2, "metal": 0.85, "emit": 0},
@@ -59,16 +75,22 @@ GUIDE = {
     "output": {
         "formats": "stats,glb,blend,obj,stl,png,mp4,preview,html",
         "preview": "preview.png 512x512: four automatic views (front, 3/4, side, top) of the whole model. Cheapest visual check.",
-        "html": "scene.html: Three.js page with the GLB embedded, orbit controls, animation, toon and outline when set.",
+        "html": "scene.html: Three.js page with the GLB embedded, orbit controls, animation, rig controls, toon and outline when set.",
         "quality": "render caps (long edge/samples): draft 480/4, standard 1280/48, final 4096/1024, auto highest fitting budget",
         "budget": "million pixel-samples, excludes cache hits. Geometry needs 0, texture bake adds size squared.",
         "stats": "optional target=id includes children. Bounds in world XYZ. Nonmanifold includes boundary.",
-        "glb": "animated transforms, PBR base or sphere texture, no compositing. OBJ/STL static.",
+        "glb": "animated transforms and skins, PBR base or sphere texture, no compositing. OBJ/STL static.",
     },
 }
 
 
 def guide(topic="start"):
+    prefix, _, name = topic.partition("-")
+    if name in PRESETS:
+        if prefix == "bones":
+            return preset_bones(name)
+        if prefix == "template":
+            return template(name)
     if topic not in GUIDE:
         raise Issue("topic", "use " + ", ".join(GUIDE))
     return GUIDE[topic]

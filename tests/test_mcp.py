@@ -40,3 +40,8 @@ class MCPTests(unittest.IsolatedAsyncioTestCase):
                 denied = await call("build", name="case", formats="png", check=True, budget=50)
                 self.assertFalse(denied["plan"]["within_budget"])
                 self.assertEqual((await call("edit", name="../bad", patch=patch))["error"], "name")
+                face = await call("guide", topic="template-face")
+                saved = await call("edit", name="portrait", patch=face, rev="new")
+                self.assertEqual(saved["bones"], len(await call("guide", topic="bones-face")))
+                check = await call("build", name="portrait", formats="glb", check=True)
+                self.assertTrue(check["plan"]["within_budget"])

@@ -136,7 +136,7 @@ def engine_id():
     mode, binary = runtime()
     stat = binary.stat()
     code = hashlib.sha256()
-    for script in ("engine.py", "studio.py", "geometry.py", "api.py", "viewer.py"):
+    for script in ("engine.py", "studio.py", "geometry.py", "api.py", "viewer.py", "armature.py"):
         code.update((HERE / script).read_bytes())
     return (mode, str(binary)), [mode, str(binary), stat.st_size, stat.st_mtime_ns, code.hexdigest()]
 
