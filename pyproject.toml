@@ -12,6 +12,8 @@ dependencies = ["pydantic>=2.10,<3"]
 
 [project.optional-dependencies]
 mcp = ["mcp>=1.12,<2"]
+# Reference images to a starting mesh (vertice ref).
+ref = ["numpy>=1.24", "Pillow>=10", "scipy>=1.10"]
 # Blender as a Python module, no executable needed (Python 3.11 only).
 bpy = ["bpy==4.3.0; python_version == '3.11'"]
 
