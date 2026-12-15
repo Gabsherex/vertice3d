@@ -12,6 +12,7 @@ from mathutils import Vector
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import geometry
+import rigging
 import studio
 
 
@@ -54,18 +55,22 @@ def animate(obj, tracks, ease="linear", cycle=False):
             setattr(obj, attr, rotation(values) if prop == "r" else values)
             obj.keyframe_insert(data_path=attr, frame=frame)
     if tracks:
-        curve_ease = EASES.get(ease, ease) if isinstance(ease, (str, list)) else ease
-        for curve in obj.animation_data.action.fcurves:
-            if cycle:
-                curve.modifiers.new("CYCLES")
-            if isinstance(curve_ease, (list, tuple)):
-                bezier(curve, *curve_ease)
-                continue
-            for key in curve.keyframe_points:
-                key.interpolation = {"linear": "LINEAR", "smooth": "BEZIER", "step": "CONSTANT"}[ease]
-                if ease == "smooth":
-                    key.handle_left_type = key.handle_right_type = "AUTO_CLAMPED"
-            curve.update()
+        shape_curves(obj.animation_data.action.fcurves, ease, cycle)
+
+
+def shape_curves(curves, ease="linear", cycle=False):
+    curve_ease = EASES.get(ease, ease) if isinstance(ease, (str, list)) else ease
+    for curve in curves:
+        if cycle:
+            curve.modifiers.new("CYCLES")
+        if isinstance(curve_ease, (list, tuple)):
+            bezier(curve, *curve_ease)
+            continue
+        for key in curve.keyframe_points:
+            key.interpolation = {"linear": "LINEAR", "smooth": "BEZIER", "step": "CONSTANT"}[ease]
+            if ease == "smooth":
+                key.handle_left_type = key.handle_right_type = "AUTO_CLAMPED"
+        curve.update()
 
 
 def place(obj, node, refs, frames, copy=0):
@@ -138,6 +143,8 @@ def populate(spec):
     mats = {name: studio.material(name, with_jitter(name, data)) for name, data in spec["mats"].items()}
 
     def get_mat(key):
+        if key == "vertice.bone" and key not in mats:
+            mats[key] = studio.material(key, {"color": "#ff6a1a", "emit": 1.5, "rough": 0.4})
         if key not in mats:
             mats[key] = studio.material(key, with_jitter(key, key))
         return mats[key]
@@ -146,6 +153,8 @@ def populate(spec):
         kind = node["type"]
         if kind in ("group", "particles"):
             base = empty(name)
+        elif kind == "rig":
+            base = rigging.armature(name, node)
         elif kind == "instance":
             base = refs[node["of"]].copy()
             base.animation_data_clear()
@@ -173,6 +182,14 @@ def populate(spec):
             instances.append(clone)
         for i, obj in enumerate(instances):
             place(obj, node, refs, spec["frames"], i)
+        if "bone" in node:
+            rigging.follow(base, refs[node["parent"]], node["bone"])
+        if "skin" in node:
+            rigging.skin(base, refs[node["skin"]["rig"]], node["skin"])
+        if kind == "rig":
+            rigging.clips(base, node, shape_curves)
+            if node["show"]:
+                rigging.show(base, get_mat("vertice.bone"))
         if kind == "particles":
             instances.extend(particles(name, base, node, spec, get_mat(node["mat"])))
         if node.get("role", "model") == "model":
@@ -314,15 +331,33 @@ def export_geometry(scene, spec, refs, objects, formats, folder):
                         for link in list(bsdf.inputs[socket].links):
                             if link.from_node.type != "TEX_IMAGE":
                                 tree.links.remove(link)
-        animated = any(obj.animation_data and obj.animation_data.action for obj in objects)
+        rigs = [obj for obj in bpy.data.objects if obj.type == "ARMATURE"]
+        for obj in rigs:
+            obj.select_set(True)
+        clips = any(obj.animation_data and obj.animation_data.nla_tracks for obj in rigs)
+        for obj in rigs:
+            # The NLA timeline is for renders. Export one glTF animation per action instead.
+            if obj.animation_data:
+                for lane in list(obj.animation_data.nla_tracks):
+                    obj.animation_data.nla_tracks.remove(lane)
+                for action in bpy.data.actions:
+                    if action.fcurves and action.fcurves[0].data_path.startswith("pose.bones"):
+                        lane = obj.animation_data.nla_tracks.new()
+                        lane.name = action.name
+                        lane.strips.new(action.name, int(action.frame_range[0]), action)
+                        lane.mute = True
+        animated = clips or any(obj.animation_data and obj.animation_data.action for obj in objects)
         # Include the closing pose so a loop has exactly frames / fps seconds.
         scene.frame_end += 1
         scene.frame_set(1)
+        # With skeleton clips every action becomes its own glTF animation (Parado, Andar...).
         bpy.ops.export_scene.gltf(
             filepath=str(folder / "scene.glb"), export_format="GLB", use_selection=True,
-            export_apply=True, export_animations=animated, export_animation_mode="SCENE",
+            export_apply=True, export_animations=animated,
+            export_animation_mode="ACTIONS" if clips else "SCENE",
             export_anim_scene_split_object=False, export_anim_slide_to_zero=True,
-            export_frame_range=True, export_optimize_animation_size=True, export_force_sampling=True,
+            export_frame_range=not clips, export_optimize_animation_size=True, export_force_sampling=True,
+            export_skins=True, export_def_bones=False, export_rest_position_armature=True,
             export_vertex_color="ACTIVE", export_all_vertex_colors=False,
         )
 

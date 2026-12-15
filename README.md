@@ -12,6 +12,14 @@ O agente que decide o que criar continua externo. O Vértice não chama modelos 
 
 A cena usa 35 declarações para gerar 246 malhas. Para mudar o raio do planeta, o agente envia apenas `{"objects":{"planet":{"radius":1.05}}}`. O [esquema JSON](scene.schema.json) descreve os campos aceitos.
 
+## Tronquinho · personagem com esqueleto
+
+![Tronquinho, personagem de madeira com taco, em quatro vistas](demo/Tronquinho.png)
+
+[Ver as animações](demo/Tronquinho.mp4) · [Visualizador 3D interativo](https://gabsherex.github.io/vertice3d/) · [Modelo GLB](demo/Tronquinho.glb) · [Cena Blender](demo/Tronquinho.blend) · [Gerador](examples/tronquinho.py)
+
+O personagem é feito só de malhas poligonais próprias (cerca de 25 mil vértices). O tronco é esculpido vértice a vértice com órbitas, nariz, bochechas e o sulco do sorriso. Também há pernas com joelhos, pés com cinco dedos, mãos com dedos curvados e o taco. Um `rig` de 17 ossos deforma as malhas com pesos de skin. Ele tem cinco animações: Parado, Andar, Rebatida, Pular e Acenar. O GLB leva o esqueleto e uma animação por clipe, e a página HTML tem um botão para cada clipe e outro que mostra os ossos.
+
 O segundo exemplo usa [operações booleanas](examples/flange.json) para criar uma [peça com cinco furos em STL](demo/Flange.stl).
 
 ## Instalação
@@ -155,7 +163,7 @@ O único campo obrigatório na raiz é `objects`. O eixo vertical é Z, a unidad
 
 | Campo | Significado |
 |---|---|
-| `type` | `box`, `sphere`, `ico`, `cylinder`, `cone`, `plane`, `torus`, `extrude`, `lathe`, `tube`, `horn`, `mesh`, `group`, `instance` ou `particles` |
+| `type` | `box`, `sphere`, `ico`, `cylinder`, `cone`, `plane`, `torus`, `extrude`, `lathe`, `tube`, `horn`, `mesh`, `group`, `rig`, `instance` ou `particles` |
 | `p`, `r`, `s` | posição XYZ, rotação Euler XYZ e escala positiva (vetor ou escalar), locais ao `parent` |
 | `mat` | cor direta ou ID em `mats`. O material aceita `color`, `metal`, `rough`, `emit`, `pattern` (`noise`, `bands`, `dots` ou `cracks`), `second`, `frequency`, `bump` e `jitter` |
 | `role` | `model` por padrão. `stage` participa do render e do BLEND. `tool` é um operando booleano invisível no render. Ambos ficam fora das exportações de geometria |
@@ -164,6 +172,9 @@ O único campo obrigatório na raiz é `objects`. O eixo vertical é Z, a unidad
 | `instance` | `of` referencia uma forma existente, compartilha a malha e copia os modificadores. Pode ter material e transformação próprios |
 | `keys` | trilhas de `p`, `r` ou `s`. Cada chave é `[quadro,x,y,z]`. `ease` aceita `linear`, `smooth`, `step`, os presets `back`, `out-back`, `in-back` ou uma curva CSS `[x1,y1,x2,y2]` (x entre 0 e 1; y fora de 0–1 gera antecipação e overshoot) |
 | `spin` | soma uma rotação XYZ até o quadro `frames+1` para fechar um ciclo. Use um grupo pai para animar conjuntos repetidos |
+| `rig` | esqueleto com `bones`, `actions` (clipes), `play` (sequência da linha do tempo), `fade` e `show`. Veja [Esqueleto e animação](#esqueleto-e-animação) |
+| `skin` | numa forma, liga a malha a um `rig`: `{"rig":"esqueleto","bones":[...],"weights":"nearest","blend":0.02}` |
+| `bone` | com `parent` apontando para um rig, prende a peça rigidamente a um osso (ex.: o taco na mão) |
 | `particles` | pontos 3D instanciados com `n`, `spread`, `velocity`, `gravity` em Z, `radius` e `life` em quadros. A raiz `seed` controla a distribuição |
 
 `horn` é um tubo afunilado ao longo de um arco: `radius` na base, `top` na ponta, `length`, `curve` em graus (dobra para +X local), `segments` e `rings`. Serve para chifres, chamas, caudas e pontas de chapéu dobradas.
@@ -176,6 +187,32 @@ O único campo obrigatório na raiz é `objects`. O eixo vertical é Z, a unidad
 
 O tempo vai de 1 a `frames` (48 por padrão), a `fps` quadros/s (24 por padrão). A câmera aceita posição, `look` como vetor ou ID rastreado, `lens` em mm, `ortho`, `fstop` e `path`. Luzes podem ser `area`, `point` ou `sun`. A cena já inclui iluminação de estúdio se `lights` for omitido. `fx.glow` é o limiar de brilho, `fx.mist` controla névoa por profundidade e `fx.blur` é a abertura temporal em quadros.
 
+## Esqueleto e animação
+
+Um objeto `"type": "rig"` cria uma armature do Blender. Cada osso tem `head` e `tail` no espaço do rig, além de `parent`, `roll` em graus e `deform`. Use `deform: false` para ossos de controle, como a raiz. Os IDs aceitam letras, números, `_` e `-`, então use `coxa_L` em vez de `coxa.L`.
+
+```json
+{"objects": {
+  "esqueleto": {"type": "rig", "bones": {
+      "quadril": {"head": [0, 0, 0.6], "tail": [0, 0, 0.9]},
+      "coxa_L": {"head": [0.1, 0, 0.6], "tail": [0.1, 0, 0.3], "parent": "quadril"}},
+    "actions": {"Andar": {"frames": 24, "ease": "smooth", "bones": {
+      "coxa_L": {"r": [[1, -25, 0, 0], [13, 25, 0, 0], [25, -25, 0, 0]]}}}},
+    "play": ["Andar"]},
+  "perna": {"type": "mesh", "vertices": [], "faces": [],
+            "skin": {"rig": "esqueleto", "bones": ["coxa_L"], "blend": 0.02}},
+  "taco": {"type": "mesh", "vertices": [], "faces": [], "parent": "esqueleto", "bone": "coxa_L"}
+}}
+```
+
+- **Clipes.** `actions` guarda até 64 clipes. Cada um tem `frames`, `ease` e trilhas `p`, `r` e `s` por osso, no formato `[quadro,x,y,z]`, de 1 a `frames+1`. Para um ciclo fechado, repita a pose do quadro 1 em `frames+1`. Ossos sem trilha ficam na pose de repouso.
+- **Eixos.** Com `axes: "rig"` (padrão), `r` é uma rotação XYZ em graus nos eixos do rig, em torno da cabeça do osso, e acompanha o osso pai. Com Z para cima e a frente em −Y, +X leva um membro pendurado para trás e −X para a frente. +Z gira a frente para +X. `p` é um deslocamento nos eixos do rig. Com `axes: "bone"`, os valores ficam no espaço de pose do Blender. Mantenha chaves vizinhas a menos de 180° uma da outra.
+- **Skin.** `skin` liga uma forma ao rig. Uma malha com skin fica no espaço do rig e não leva `parent`. `weights: "nearest"` calcula pesos pela distância aos segmentos dos ossos, com até quatro ossos por vértice. `blend`, em metros, controla a suavidade nas articulações. Um vértice além da ponta de um osso pertence ao osso seguinte, por isso o calcanhar segue o pé e não a canela. `auto` usa o calor do Blender e `envelope` usa os envelopes. Nos três modos, `bones` limita os ossos que deformam a malha, e um vértice sem peso recebe o peso mais próximo.
+- **Peças rígidas.** Com `parent` igual ao rig e `bone`, a peça segue o osso sem deformar. Vértices e `p/r/s` ficam no espaço do rig, na pose de repouso.
+- **Linha do tempo.** `play` enfileira clipes para `png`, `mp4`, `preview` e `stats --frame`, com `fade` quadros de transição entre eles. Sem `play`, toca o primeiro clipe. `show: true` desenha octaedros laranja nos ossos, só nos renders.
+- **Exportação.** O GLB leva esqueleto, `JOINTS_0` e `WEIGHTS_0`, com uma animação por clipe e o nome do clipe. O HTML mostra um botão por clipe, com transição suave, e um botão **Ossos**. O BLEND guarda a armature, os grupos de vértices, as actions e as faixas NLA.
+- **Verificação.** `stats` com `--frame N` mede a pose deformada. Confira quadros entre as chaves para achar esticamentos ou peças soltas.
+
 ## Formatos e limites
 
 - `stats` mede vértices, triângulos, limites XYZ globais e faces degeneradas após modificadores. `boundary_edges` conta arestas com uma face. `nonmanifold_edges` conta arestas com quantidade de faces diferente de dois, incluindo as abertas. É um diagnóstico topológico parcial. Autointerseções, orientação e tolerâncias de fabricação exigem verificação específica.
@@ -186,7 +223,7 @@ O tempo vai de 1 a `frames` (48 por padrão), a `fps` quadros/s (24 por padrão)
 - `obj` inclui `scene.mtl` na mesma pasta. `stl` é binário e não registra a unidade física. Ambos exportam o quadro escolhido.
 - São aceitos até 2 MB por JSON, 1.024 objetos declarados, 2.048 após expansão, 3 milhões de triângulos estimados e 3.600 quadros. O custo dos modificadores é aproximado. A contagem real do modelo é conferida após a avaliação. A cena é reconstruída em um processo com scripts automáticos desativados e sem código fornecido pelo agente.
 
-Esta versão trabalha com o subconjunto declarado no esquema. Não inclui importação de cenas externas, escultura, rigging esquelético ou simulação de fluidos.
+Esta versão trabalha com o subconjunto declarado no esquema. Inclui esqueletos, skin e clipes de animação por osso. Não inclui importação de cenas externas, escultura interativa, cinemática inversa, shape keys ou simulação de fluidos.
 
 ## Reproduzir os exemplos
 
@@ -196,6 +233,9 @@ vertice edit video.json @examples/atlas.json --rev new
 vertice edit video.json @examples/video.patch.json
 vertice build video.json --to mp4 --quality standard --timeout 1000
 vertice build examples/flange.json --to stats,stl,obj --budget 0
+python examples/tronquinho.py
+vertice build examples/tronquinho.json --to preview,glb,html,blend --quality standard --budget 2000
+vertice build examples/tronquinho.json --to mp4 --quality standard --budget 5000 --timeout 3000
 python -m unittest discover -s tests -v
 ```
 

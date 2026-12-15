@@ -7,6 +7,13 @@
 - No JSON do Vértice, use `"type": "mesh"` com `vertices` em XYZ e `faces` com índices a partir de zero, em ordem anti-horária vista de fora. Em scripts do Blender, crie ou edite a geometria com `bpy` ou `bmesh`. Modele os contornos e as articulações de acordo com o desenho do personagem.
 - Antes da entrega, inspecione a malha e a silhueta de frente e de perfil. Confira `stats` e `preview` no Vértice. Em animações, confira também os quadros intermediários para detectar deformações, membros soltos ou partes que desaparecem.
 
+## Esqueleto e animação de personagens
+
+- Para animar um personagem, crie um objeto `"type": "rig"` com ossos que sigam as articulações do desenho. Ligue as malhas a ele com `skin` e prenda os acessórios rígidos com `parent` e `bone`. A sintaxe está em `vertice guide rig` e no README.
+- Separe as malhas pelos ossos que podem deformá-las, usando `skin.bones`: o tronco não recebe os ossos dos braços, por exemplo. Ajuste `blend` à espessura do membro.
+- Use `axes: "rig"` nos clipes e feche os ciclos repetindo a pose do quadro 1 em `frames+1`. Gire o corpo inteiro pelo quadril quando uma torção no peito deformar demais a malha.
+- Confira poses intermediárias com `stats --frame N` e com renders de quadros entre as chaves. Veja o exemplo completo em `examples/tronquinho.py`.
+
 ## Como usar o Blender no Codex
 
 1. Na raiz do projeto, com as dependências instaladas, confira o motor selecionado com `python -c 'from vertice.api import runtime; print(*runtime())'`. Respeite a ordem de `vertice/api.py` — `BLENDER`, `VERTICE_PYTHON` com `bpy`, `blender` no `PATH` e Python atual com `bpy`.

@@ -83,11 +83,43 @@ def check_geometry(o, path):
                 raise Issue("polygon", "polígono sem área", path)
         if o.get("closed") and len(points) < 3:
             raise Issue("points", "fechamento exige pelo menos três pontos", path)
+    if kind == "rig":
+        check_rig(o, path)
     if o.get("repeat"):
+        if o.get("skin"):
+            raise Issue("repeat", "uma malha com skin não pode usar repeat", path)
         if o.get("role") == "tool":
             raise Issue("repeat", "uma ferramenta booleana não pode usar repeat", path)
         if o["keys"]:
             raise Issue("repeat", "anime o grupo pai para repetir uma peça com movimento", path)
+
+
+def check_rig(o, path):
+    bones = o["bones"]
+    for name, bone in bones.items():
+        where = f"{path}/bones/{name}"
+        if bone["head"] == bone["tail"]:
+            raise Issue("bone", "head e tail devem ser diferentes", where)
+        seen, parent = {name}, bone.get("parent")
+        while parent is not None:
+            if parent not in bones:
+                raise Issue("reference", f"osso inexistente: {parent}", where + "/parent")
+            if parent in seen:
+                raise Issue("cycle", "hierarquia de ossos circular", where + "/parent")
+            seen.add(parent)
+            parent = bones[parent].get("parent")
+    for name, action in o["actions"].items():
+        where = f"{path}/actions/{name}"
+        for bone, tracks in action["bones"].items():
+            if bone not in bones:
+                raise Issue("reference", f"osso inexistente: {bone}", f"{where}/bones/{bone}")
+            for key, track in tracks.items():
+                check_track(track, f"{where}/bones/{bone}/{key}", action["frames"], key == "s")
+    for i, name in enumerate(o["play"]):
+        if name not in o["actions"]:
+            raise Issue("reference", f"ação inexistente: {name}", f"{path}/play/{i}")
+    if "bone" in o:
+        raise Issue("bone", "um rig não pode seguir um osso", path + "/bone")
 
 
 def estimate(o, previous):
@@ -103,7 +135,7 @@ def estimate(o, previous):
         triangles = 2 * n * o["rings"] + 2 * n
     else:
         triangles = {
-            "group": 0, "plane": 2, "box": 12, "sphere": 2 * n * (max(n // 2, 3) - 1),
+            "group": 0, "rig": 8 * len(o.get("bones", ())) * o.get("show", False), "plane": 2, "box": 12, "sphere": 2 * n * (max(n // 2, 3) - 1),
             "cylinder": 4 * n - 4, "cone": 4 * n - 4, "torus": 2 * n * o.get("sides", 0),
             "lathe": 2 * n * len(o.get("profile", [])), "extrude": 4 * len(o.get("points", [])) - 4,
             "ico": 20 * 4 ** (o.get("levels", 1) - 1), "particles": 20 * o.get("n", 0),
@@ -180,18 +212,36 @@ def validate(raw):
         for key, track in o["keys"].items():
             check_track(track, path + "/keys/" + key, scene["frames"], key == "s")
         refs = [(k, o[k]) for k in ("parent", "of") if k in o]
+        if "skin" in o:
+            refs.append(("skin/rig", o["skin"]["rig"]))
         refs.extend((f"mods/{i}/with_id", m["with_id"]) for i, m in enumerate(o.get("mods", [])) if "with_id" in m)
         for field, target in refs:
             if target not in nodes:
                 raise Issue("reference", f"objeto inexistente: {target}", path + "/" + field)
             other = nodes[target]
-            if field == "of" and (other["type"] in ("group", "instance", "particles") or other["role"] != "model"):
+            if field == "of" and (other["type"] in ("group", "rig", "instance", "particles") or other["role"] != "model"):
                 raise Issue("reference", "instancie uma forma do modelo", path + "/of")
             if field == "parent" and other.get("role") in ("tool", "stage"):
                 raise Issue("reference", "o pai deve fazer parte do modelo", path + "/parent")
+            if field == "skin/rig":
+                if other["type"] != "rig":
+                    raise Issue("skin", "skin.rig deve ser um objeto do tipo rig", path + "/skin/rig")
+                if o.get("parent", target) != target:
+                    raise Issue("skin", "uma malha com skin fica no espaço do seu rig: omita parent", path + "/parent")
+                if o["role"] != "model":
+                    raise Issue("skin", "skin só se aplica a formas do modelo", path + "/skin")
+                missing = [b for b in o["skin"].get("bones", []) if b not in other["bones"]]
+                if missing:
+                    raise Issue("reference", f"osso inexistente: {missing[0]}", path + "/skin/bones")
             if field.startswith("mods") and (other.get("role") != "tool" or other["keys"] or "spin" in other):
                 raise Issue("boolean", "o operando deve ser uma forma estática com role=tool", path + "/" + field)
             visit(target)
+        if "bone" in o:
+            rig = nodes.get(o.get("parent"), {})
+            if rig.get("type") != "rig":
+                raise Issue("bone", "bone exige parent apontando para um rig", path + "/bone")
+            if o["bone"] not in rig["bones"]:
+                raise Issue("reference", f"osso inexistente: {o['bone']}", path + "/bone")
         visiting.remove(name)
         count = counts[name] = estimate(o, counts)
         copies = o.get("repeat", {}).get("n", 1)

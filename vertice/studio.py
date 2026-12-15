@@ -33,6 +33,18 @@ def paint(tree, spec, rgb, crisp):
         tex.inputs["Randomness"].default_value = 0.85
         fac, edge = tex.outputs["Distance"], 0.32 if pattern == "dots" else 0.035
         first, last = second, rgb
+    elif pattern == "wood":
+        # Vertical grain: noise stretched along Z, in object space so it follows skinning.
+        coords = tree.nodes.new("ShaderNodeTexCoord")
+        mapping = tree.nodes.new("ShaderNodeMapping")
+        mapping.inputs["Scale"].default_value = (1, 1, 0.08)
+        tree.links.new(coords.outputs["Object"], mapping.inputs["Vector"])
+        tex = tree.nodes.new("ShaderNodeTexNoise")
+        tex.inputs["Scale"].default_value = spec["frequency"]
+        tex.inputs["Detail"].default_value = 8
+        tex.inputs["Distortion"].default_value = 1.5
+        tree.links.new(mapping.outputs["Vector"], tex.inputs["Vector"])
+        fac, edge, first, last = tex.outputs["Fac"], 0.5, rgb, second
     else:
         bands = pattern == "bands"
         tex = tree.nodes.new("ShaderNodeTexWave" if bands else "ShaderNodeTexNoise")

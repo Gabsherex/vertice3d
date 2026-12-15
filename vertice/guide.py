@@ -9,7 +9,7 @@ GUIDE = {
         "axes": "XYZ, Z up, metres, degrees. p=position r=rotation s=scale. Local to parent.",
         "edit": "JSON Merge Patch. null deletes. Arrays replace. Use rev=new to create only.",
         "workflow": "edit -> check -> stats -> png draft -> glb or final. Use get with /objects/id.",
-        "topics": ["scene", "shapes", "mods", "motion", "studio", "output"],
+        "topics": ["scene", "shapes", "mods", "motion", "rig", "studio", "output"],
     },
     "scene": {
         "fields": list(Scene.model_fields),
@@ -43,10 +43,23 @@ GUIDE = {
         "particles": {"type": "particles", "n": 24, "spread": [2, 2, 2], "velocity": [0, 0, 1],
                       "gravity": -1, "radius": 0.02, "life": 48, "mat": "glow"},
     },
+    "rig": {
+        "rig": {"type": "rig", "bones": {"coxa_L": {"head": [0.1, 0, 0.6], "tail": [0.1, 0, 0.3], "parent": "quadril"}},
+                "actions": {"Andar": {"frames": 24, "ease": "smooth", "bones": {"coxa_L": {"r": [[1, -25, 0, 0], [13, 25, 0, 0], [25, -25, 0, 0]]}}}},
+                "play": ["Andar"], "fade": 6, "show": False},
+        "bones": "head/tail in rig space, parent, roll (degrees), deform (false for control bones). IDs use _ not dots.",
+        "axes": "actions.axes=rig (default): r is XYZ degrees in rig axes around the bone head, carried by the parent. Z up, front -Y: +X swings a hanging limb back, -X forward; +Z turns towards +X. p is an offset in rig axes. axes=bone uses Blender pose space.",
+        "loop": "close a clip with a key at frames+1 equal to frame 1. Keys at most 180 degrees apart.",
+        "skin": {"type": "mesh", "skin": {"rig": "esqueleto", "bones": ["coxa_L", "canela_L"], "weights": "nearest", "blend": 0.02}},
+        "weights": "nearest (distance to bone segments, blend = joint softness in metres) | auto (Blender heat) | envelope. bones limits which bones may deform this mesh. Skinned meshes live in rig space: no parent.",
+        "attach": {"type": "mesh", "parent": "esqueleto", "bone": "mao_R", "note": "rigid part, p/r/s and vertices in rig space"},
+        "timeline": "play lays clips one after another with fade frames of cross-fade, for png/mp4/stats. GLB/HTML export every clip as its own animation.",
+        "check": "stats --frame N measures the deformed pose. Render frames between keys to find stretching.",
+    },
     "studio": {
         "mats": {"gold": {"color": "#d5a769", "rough": 0.2, "metal": 0.85, "emit": 0},
                  "stone": {"pattern": "noise", "second": "#222233", "frequency": 6, "bump": 0.2}},
-        "pattern": "noise|bands|dots|cracks (second colour = spots or crack lines). texture:256 on the shape bakes it into GLB",
+        "pattern": "noise|bands|dots|cracks|wood (second colour = spots, crack lines or grain; wood is vertical grain). texture:256 on the shape bakes it into GLB",
         "jitter": "material 0..1 per-face shade variation, exported as GLB vertex colour",
         "lowpoly": "scene true: flat facets and jitter 0.12 by default", "world": "#354152", "ambient": 0.5,
         "camera": "p,look:[x,y,z]|id,lens,ortho,fstop,path:[[frame,x,y,z],...]",
@@ -59,11 +72,11 @@ GUIDE = {
     "output": {
         "formats": "stats,glb,blend,obj,stl,png,mp4,preview,html",
         "preview": "preview.png 512x512: four automatic views (front, 3/4, side, top) of the whole model. Cheapest visual check.",
-        "html": "scene.html: Three.js page with the GLB embedded, orbit controls, animation, toon and outline when set.",
+        "html": "scene.html: Three.js page with the GLB embedded, orbit controls, animation, toon and outline when set. With rig clips: one button per clip and a bone overlay.",
         "quality": "render caps (long edge/samples): draft 480/4, standard 1280/48, final 4096/1024, auto highest fitting budget",
         "budget": "million pixel-samples, excludes cache hits. Geometry needs 0, texture bake adds size squared.",
         "stats": "optional target=id includes children. Bounds in world XYZ. Nonmanifold includes boundary.",
-        "glb": "animated transforms, PBR base or sphere texture, no compositing. OBJ/STL static.",
+        "glb": "animated transforms, skins and one animation per rig clip, PBR base or baked texture, no compositing. OBJ/STL static.",
     },
 }
 

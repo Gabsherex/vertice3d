@@ -31,7 +31,7 @@ class Material(Strict):
     metal: Unit = 0
     rough: Unit = 0.36
     emit: float = Field(0, ge=0, le=1000)
-    pattern: Literal["noise", "bands", "dots", "cracks"] | None = None
+    pattern: Literal["noise", "bands", "dots", "cracks", "wood"] | None = None
     second: Hex = "#ffffff"
     frequency: Length = 5
     bump: Unit = 0
@@ -101,16 +101,63 @@ class Transform(Strict):
     keys: dict[Literal["p", "r", "s"], Track] = {}
     ease: Ease = "linear"
     spin: Vec | None = None
+    bone: Id | None = None  # with parent=<rig>: follow this bone rigidly, p/r/s in rig space
 
     @model_validator(mode="after")
     def bezier_time(self):
-        if isinstance(self.ease, list) and not (0 <= self.ease[0] <= 1 and 0 <= self.ease[2] <= 1):
-            raise ValueError("ease cubic-bezier: x1 e x2 devem estar entre 0 e 1")
+        bezier_time(self.ease)
         return self
+
+
+def bezier_time(ease):
+    if isinstance(ease, list) and not (0 <= ease[0] <= 1 and 0 <= ease[2] <= 1):
+        raise ValueError("ease cubic-bezier: x1 e x2 devem estar entre 0 e 1")
 
 
 class Group(Transform):
     type: Literal["group"]
+
+
+class Bone(Strict):
+    """Rest pose in rig space. The bone rotates around head and points to tail."""
+    head: Vec
+    tail: Vec
+    parent: Id | None = None
+    roll: float = Field(0, ge=-360, le=360)
+    deform: bool = True
+
+
+class Action(Strict):
+    """One animation clip. Tracks are [frame, x, y, z]; close a loop with a key at frames+1.
+
+    axes=rig: r is an XYZ rotation in rig axes (X side, Y back, Z up) around the bone head,
+    carried by the parent bone; p is an offset in rig axes. axes=bone: Blender pose space."""
+    frames: int = Field(48, ge=1, le=3600)
+    ease: Ease = "smooth"
+    axes: Literal["rig", "bone"] = "rig"
+    bones: dict[Id, dict[Literal["p", "r", "s"], Track]] = Field(min_length=1, max_length=256)
+
+    @model_validator(mode="after")
+    def bezier_time(self):
+        bezier_time(self.ease)
+        return self
+
+
+class Rig(Transform):
+    """Skeleton (armature). Meshes bind to it with skin; rigid parts use parent + bone."""
+    type: Literal["rig"]
+    bones: dict[Id, Bone] = Field(min_length=1, max_length=256)
+    actions: dict[Id, Action] = Field(default_factory=dict, max_length=64)
+    play: list[Id] = Field(default_factory=list, max_length=64)
+    fade: int = Field(6, ge=0, le=120)
+    show: bool = False
+
+
+class Skin(Strict):
+    rig: Id
+    bones: list[Id] | None = Field(None, min_length=1, max_length=256)
+    weights: Literal["nearest", "auto", "envelope"] = "nearest"
+    blend: Length = 0.05
 
 
 class Shape(Transform):
@@ -120,6 +167,7 @@ class Shape(Transform):
     repeat: Repeat | None = None
     role: Literal["model", "stage", "tool"] = "model"
     texture: Literal[128, 256, 512, 1024] | None = None
+    skin: Skin | None = None
 
 
 class Box(Shape):
@@ -227,7 +275,7 @@ class Particles(Transform):
 
 
 Node = Annotated[
-    Group | Box | Sphere | Ico | Cylinder | Cone | Torus | Plane | Lathe | Extrude
+    Group | Rig | Box | Sphere | Ico | Cylinder | Cone | Torus | Plane | Lathe | Extrude
     | Tube | Mesh | Horn | Instance | Particles,
     Field(discriminator="type"),
 ]

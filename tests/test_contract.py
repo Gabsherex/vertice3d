@@ -88,6 +88,44 @@ class ContractTests(unittest.TestCase):
         self.assert_issue("texture", {"objects": {"b": {"type": "box", "texture": 256}}})
         self.assert_issue("schema", {"mats": {"m": {"jitter": 2}}, "objects": {"b": {"type": "box"}}})
 
+    def test_rig_skin_and_bone_attachments(self):
+        rig = {"type": "rig", "bones": {
+            "base": {"head": [0, 0, 0], "tail": [0, 0, 1]},
+            "top": {"head": [0, 0, 1], "tail": [0, 0, 2], "parent": "base"}},
+            "actions": {"bend": {"frames": 24, "bones": {"top": {"r": [[1, 0, 0, 0], [25, 45, 0, 0]]}}}},
+            "play": ["bend"]}
+        def rigged(**changes):
+            data = {"objects": {"rig": json.loads(json.dumps(rig)),
+                                "bar": {"type": "cylinder", "skin": {"rig": "rig"}},
+                                "cap": {"type": "sphere", "parent": "rig", "bone": "top"}}}
+            for path, value in changes.items():
+                target = data["objects"]
+                *keys, last = path.split("/")
+                for key in keys:
+                    target = target[key]
+                target[last] = value
+            return data
+        model, _ = validate(rigged())
+        self.assertEqual(list(model["objects"])[0], "rig")
+        self.assertEqual(validate(rigged())[1]["tri_estimate"], validate(rigged(**{"rig/show": False}))[1]["tri_estimate"])
+        self.assert_issue("reference", rigged(**{"rig/bones/top/parent": "missing"}))
+        self.assert_issue("cycle", rigged(**{"rig/bones/base/parent": "top"}))
+        self.assert_issue("bone", rigged(**{"rig/bones/top/tail": [0, 0, 1]}))
+        self.assert_issue("reference", rigged(**{"rig/play": ["jump"]}))
+        self.assert_issue("frame", rigged(**{"rig/actions/bend/bones/top/r": [[1, 0, 0, 0], [26, 1, 0, 0]]}))
+        self.assert_issue("reference", rigged(**{"rig/actions/bend/bones": {"arm": {"r": [[1, 0, 0, 0], [2, 0, 0, 0]]}}}))
+        self.assert_issue("reference", rigged(**{"cap/bone": "hand"}))
+        self.assert_issue("bone", rigged(**{"cap/parent": "bar"}))
+        self.assert_issue("skin", rigged(**{"bar/skin": {"rig": "cap"}}))
+        self.assert_issue("reference", rigged(**{"bar/skin": {"rig": "rig", "bones": ["arm"]}}))
+        self.assert_issue("skin", rigged(**{"bar/parent": "cap"}))
+        self.assert_issue("repeat", rigged(**{"bar/repeat": {"n": 2, "step": [1, 0, 0]}}))
+        self.assert_issue("schema", rigged(**{"bar/skin": {"rig": "rig", "weights": "magic"}}))
+        self.assert_issue("schema", rigged(**{"rig/bones/a.b": {"head": [0, 0, 0], "tail": [1, 0, 0]}}))
+        character = api.read(ROOT / "examples" / "tronquinho.json")
+        self.assertEqual(len(api.check(character)["plan"]) > 0, True)
+        self.assertEqual(len(character["objects"]["esqueleto"]["bones"]), 17)
+
     def test_preview_and_html_planning(self):
         plan = api.check(scene(), ["preview"], "draft")["plan"]
         self.assertEqual(plan["preview_mp_samples"], 4 * 256 * 256 * 4 / 1e6)

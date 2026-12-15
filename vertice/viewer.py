@@ -68,9 +68,48 @@ new GLTFLoader().parse(bytes.buffer, "", (gltf) => {
   scene.add(gltf.scene);
   if (gltf.animations.length) {
     mixer = new THREE.AnimationMixer(gltf.scene);
-    gltf.animations.forEach((clip) => mixer.clipAction(clip).play());
+    if (CFG.clips.length) rigControls(gltf);
+    else gltf.animations.forEach((clip) => mixer.clipAction(clip).play());
   }
 });
+
+// Skeleton clips: one button per clip with a cross-fade, plus a bone overlay.
+function rigControls(gltf) {
+  const bar = document.createElement("div");
+  bar.style.cssText = "position:fixed;left:12px;top:12px;display:flex;flex-wrap:wrap;gap:6px;font:600 13px system-ui,sans-serif";
+  document.body.appendChild(bar);
+  const style = (b, on) => { b.style.cssText = "border:0;border-radius:16px;padding:7px 14px;cursor:pointer;box-shadow:0 1px 4px #0004;"
+    + (on ? "background:#ff6a1a;color:#fff" : "background:#fff;color:#333"); };
+  let current = null;
+  const rank = (clip) => { const i = CFG.clips.indexOf(clip.name); return i < 0 ? 1e9 : i; };
+  const clips = [...gltf.animations].sort((a, b) => rank(a) - rank(b));
+  const buttons = clips.map((clip) => {
+    const b = document.createElement("button");
+    b.textContent = clip.name;
+    b.onclick = () => {
+      const next = mixer.clipAction(clip);
+      next.reset().play();
+      if (current && current !== next) current.crossFadeTo(next, 0.35, false);
+      current = next;
+      buttons.forEach((x) => style(x, x === b));
+    };
+    bar.appendChild(b);
+    return b;
+  });
+  const helper = new THREE.SkeletonHelper(gltf.scene);
+  helper.visible = false;
+  scene.add(helper);
+  const bones = document.createElement("button");
+  bones.textContent = "Ossos";
+  style(bones, false);
+  bones.onclick = () => {
+    helper.visible = !helper.visible;
+    style(bones, helper.visible);
+    gltf.scene.traverse((o) => { if (o.isMesh) { o.material.transparent = helper.visible; o.material.opacity = helper.visible ? 0.35 : 1; } });
+  };
+  bar.appendChild(bones);
+  buttons[0].onclick();
+}
 
 const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
@@ -95,6 +134,17 @@ def y_up(v):
     return [round(v[0], 5), round(v[2], 5), round(-v[1], 5)]
 
 
+def clip_order(spec):
+    """Clip names for the viewer buttons: play order first, then the other clips."""
+    names = []
+    for o in spec["objects"].values():
+        if o["type"] == "rig":
+            for name in [*o["play"], *o["actions"]]:
+                if name not in names:
+                    names.append(name)
+    return names
+
+
 def page(glb_bytes, spec, camera, target, light):
     width, height = spec["render"]["size"]
     half = math.atan(18 / spec["camera"]["lens"])  # 36 mm sensor on the long side
@@ -104,6 +154,7 @@ def page(glb_bytes, spec, camera, target, light):
         "background": spec["world"], "fov": round(math.degrees(2 * half), 3),
         "camera": y_up(camera), "target": y_up(target), "light": y_up(light),
         "toon": spec["style"] == "toon", "outline": spec["outline"],
+        "clips": clip_order(spec),
     }
     text = PAGE.replace("__CFG__", json.dumps(cfg)).replace("__BG__", spec["world"])
     return text.replace("__GLB__", base64.b64encode(glb_bytes).decode("ascii"))

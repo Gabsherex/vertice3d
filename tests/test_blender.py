@@ -190,3 +190,43 @@ class EngineTests(unittest.TestCase):
         colours = [p for m in doc["meshes"] for p in m["primitives"] if "COLOR_0" in p["attributes"]]
         self.assertEqual(len(colours), 3)
 
+
+
+@unittest.skipUnless(BLENDER, "Blender unavailable")
+class RigTests(unittest.TestCase):
+    def test_skinned_bend_and_one_animation_per_clip(self):
+        with tempfile.TemporaryDirectory() as out:
+            scene = {
+                "frames": 40, "render": {"size": [32, 32], "samples": 1},
+                "objects": {
+                    "rig": {"type": "rig", "show": True, "bones": {
+                        "base": {"head": [0, 0, 0], "tail": [0, 0, 1]},
+                        "top": {"head": [0, 0, 1], "tail": [0, 0, 2], "parent": "base"}},
+                        "actions": {
+                            "Dobrar": {"frames": 24, "bones": {"top": {"r": [[1, 0, 0, 0], [13, 60, 0, 0], [25, 0, 0, 0]]}}},
+                            "Subir": {"frames": 12, "bones": {"base": {"p": [[1, 0, 0, 0], [13, 0, 0, 1]]}}}},
+                        "play": ["Dobrar", "Subir"]},
+                    "bar": {"type": "cylinder", "radius": 0.2, "height": 2, "p": [0, 0, 1], "segments": 12,
+                            "skin": {"rig": "rig", "weights": "nearest", "blend": 0.1}},
+                    "cap": {"type": "sphere", "radius": 0.3, "p": [0, 0, 2.2], "segments": 12,
+                            "parent": "rig", "bone": "top"},
+                },
+            }
+            rest = api.build(scene, out, ["stats"], frame=1)["stats"]["bounds"]
+            bent = api.build(scene, out, ["stats"], frame=13)["stats"]["bounds"]
+            self.assertAlmostEqual(rest[1][2], 2.5, places=3)
+            # rig axes: +60 degrees about X tips an upward bone towards -Y (the front).
+            self.assertLess(bent[0][1], -1.0)
+            self.assertLess(bent[1][2], 2.2)
+            # Second clip: the whole rig rises after the cross-fade.
+            risen = api.build(scene, out, ["stats"], frame=34)["stats"]["bounds"]
+            self.assertGreater(risen[0][2], 0.5)
+            output = api.build(scene, out, ["glb", "html"])
+            doc = gltf(output["files"]["glb"])
+            self.assertEqual(sorted(a["name"] for a in doc["animations"]), ["Dobrar", "Subir"])
+            self.assertEqual(len(doc["skins"]), 1)
+            self.assertEqual(len(doc["skins"][0]["joints"]), 2)
+            primitive = doc["meshes"][doc["nodes"][[n.get("skin") for n in doc["nodes"]].index(0)]["mesh"]]
+            self.assertIn("WEIGHTS_0", primitive["primitives"][0]["attributes"])
+            self.assertNotIn("rig.base.shape", [n["name"] for n in doc["nodes"]])
+            self.assertIn('"clips": ["Dobrar", "Subir"]', Path(output["files"]["html"]).read_text())
