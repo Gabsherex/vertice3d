@@ -60,7 +60,7 @@ GUIDE = {
         "cli": "vertice ref scene.json --sheet turnaround.png [--height 1 --rows 128 --colors 7 --facing left --check overlay.png]",
         "views": "--sheet: front and profile side by side, or --front/--side image[@x0,y0,x1,y1]",
         "result": "mesh objects ref_N with mats, merged into the scene; iou front/side 0..1 vs the silhouettes",
-        "next": "refine with edit, verify with build --to stats,preview. Back is inferred from the profile.",
+        "next": "the ref mesh is a BASE, never the delivery. Model parts with vertice.sculpt (loft, sweep, ellipsoid, shell) using reference.measure/sample; see examples/refs/*.py",
         "needs": "pip install '.[ref]' (numpy, Pillow, scipy). No Blender.",
     },
     "output": {

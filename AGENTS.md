@@ -5,6 +5,7 @@
 - Sempre modele personagens em 3D com malhas poligonais próprias. Construa a silhueta, os volumes e os traços característicos editando vértices, arestas e faces. A regra vale também para mascotes e personagens estilizados ou low-poly.
 - Nunca entregue um personagem montado apenas com esferas, cilindros, cubos ou outras primitivas. Primitivas podem servir de base para modelagem ou de detalhes auxiliares. Apenas mover, girar, redimensionar, juntar, suavizar ou subdividir primitivas é insuficiente.
 - No JSON do Vértice, use `"type": "mesh"` com `vertices` em XYZ e `faces` com índices a partir de zero, em ordem anti-horária vista de fora. Em scripts do Blender, crie ou edite a geometria com `bpy` ou `bmesh`. Modele os contornos e as articulações de acordo com o desenho do personagem.
+- `vertice ref` (silhueta de frente + perfil) só fornece a base e as medidas. A malha que ele gera nunca é a entrega. Use `reference.measure` e `reference.sample` para tirar proporções e cores do desenho. Modele as partes com `vertice/sculpt.py` (`loft`, `sweep`, `ellipsoid`, `shell`, `mirror_x`): corpo, cabeça, olhos, boca, cabelo, membros, roupas e acessórios. Veja `examples/refs/bird.py` e `examples/refs/girl.py`.
 - Antes da entrega, inspecione a malha e a silhueta de frente e de perfil. Confira `stats` e `preview` no Vértice. Em animações, confira também os quadros intermediários para detectar deformações, membros soltos ou partes que desaparecem.
 
 ## Como usar o Blender no Codex

@@ -25,7 +25,7 @@ def need():
 
 def load(spec):
     """'image.png' or 'image.png@x0,y0,x1,y1' (crop box in pixels)."""
-    path, _, box = spec.partition("@")
+    path, _, box = str(spec).partition("@")
     img = Image.open(path).convert("RGB")
     if box:
         img = img.crop(tuple(int(v) for v in box.split(",")))
@@ -327,3 +327,48 @@ def arguments(sub):
     ref.add_argument("--id", default="ref", help="prefixo dos objetos criados")
     ref.add_argument("--check", help="PNG com a sobreposição silhueta x modelo")
     return ref
+
+
+def sheet(path, threshold=40, order="front-side"):
+    """Front and side (rgb, mask) crops from a turnaround image."""
+    need()
+    rgb = load(path)
+    mask = silhouette(rgb, threshold)
+    views = [crop(rgb[b], mask[b]) for b in blobs(mask, 2)]
+    return views if order == "front-side" else views[::-1]
+
+
+def measure(view, height=1.0, facing=None, centre=None):
+    """Extent of the largest run at height z (metres): returns (lo, hi) or None.
+
+    Front views give X. Profiles give Y with the model facing -Y: pass facing='left'/'right'.
+    `centre` is the pixel column taken as 0 (default: middle of the crop)."""
+    _, mask = view
+    h, w = mask.shape
+    scale = height / h
+    c = w / 2 if centre is None else centre
+    sign = {None: 1, "left": 1, "right": -1}[facing]
+
+    def at(z):
+        r = int(round((1 - z / height) * (h - 1)))
+        if not 0 <= r < h:
+            return None
+        lab, n = ndimage.label(mask[r])
+        if not n:
+            return None
+        k = np.argmax(ndimage.sum(np.ones(w), lab, range(1, n + 1))) + 1
+        xs = np.nonzero(lab == k)[0]
+        a, b = sorted(((xs.min() - c) * scale * sign, (xs.max() + 1 - c) * scale * sign))
+        return float(a), float(b)
+    return at
+
+
+def sample(view, x, z, height=1.0, facing=None, size=7):
+    """Colour of the drawing at model coordinates (x or y, z), median of a small window."""
+    rgb, mask = view
+    h, w = mask.shape
+    sign = {None: 1, "left": 1, "right": -1}[facing]
+    px = int(round(x * sign / (height / h) + w / 2))
+    py = int(round((1 - z / height) * (h - 1)))
+    win = rgb[max(py - size, 0):py + size + 1, max(px - size, 0):px + size + 1].reshape(-1, 3)
+    return "#%02x%02x%02x" % tuple(int(v) for v in np.median(win, 0)) if len(win) else None

@@ -120,6 +120,8 @@ vertice ref personagem.json --front frente.png --side perfil.png@0,0,400,900 --f
 3. **Regiões de cor:** k-means (`--colors`, 7 por padrão) separa a malha em objetos `mesh` com material próprio. As faces de frente usam a imagem frontal, e as laterais e as costas usam o perfil.
 4. **Conferência:** o modelo é rasterizado de frente e de perfil e comparado com as silhuetas. A resposta traz `iou` (1 = idêntico), e `--check` grava a sobreposição (vermelho = falta volume, azul = sobra).
 
+A malha do `ref` é só a base. A entrega é modelada parte por parte com `vertice/sculpt.py`, usando `reference.measure` (largura e profundidade do desenho em cada altura) e `reference.sample` (cor). Os exemplos [passarinho](examples/refs/bird.py) e [menina](examples/refs/girl.py) partem das imagens em `examples/refs/` e geram JSON, GLB e renders.
+
 A cena recebe os objetos `ref_0`, `ref_1`… por merge patch (o prefixo muda com `--id`). O resultado é a base. Refine com `edit` e confira com `build --to stats,preview`. Limitações: sem vista de costas, a parte de trás é inferida pelo perfil. Partes que se cruzam na frente, como braços diante do corpo, não se separam, e cachos ou mechas soltas precisam de modelagem própria.
 
 ## MCP local
