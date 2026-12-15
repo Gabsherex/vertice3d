@@ -56,6 +56,46 @@
         "triangles": 5088,
         "vertices": 2536
       }
+    },
+    "tronquinho": {
+      "source": "examples/tronquinho.json",
+      "generator": "examples/tronquinho.py",
+      "frame_1": {
+        "boundary_edges": 0,
+        "bounds": [
+          [
+            -0.38358,
+            -0.59304,
+            -0.00179
+          ],
+          [
+            0.31721,
+            0.21325,
+            1.635
+          ]
+        ],
+        "degenerate": 0,
+        "meshes": 10,
+        "nonmanifold_edges": 0,
+        "triangles": 50100,
+        "vertices": 25132
+      },
+      "bones": 17,
+      "clips": [
+        "Parado",
+        "Andar",
+        "Rebatida",
+        "Pular",
+        "Acenar"
+      ],
+      "video": {
+        "codec_name": "h264",
+        "width": 720,
+        "height": 720,
+        "r_frame_rate": "24/1",
+        "nb_read_frames": "262"
+      },
+      "viewer": "https://gabsherex.github.io/vertice3d/"
     }
   }
 }
