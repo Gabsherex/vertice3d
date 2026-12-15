@@ -9,7 +9,7 @@ GUIDE = {
         "axes": "XYZ, Z up, metres, degrees. p=position r=rotation s=scale. Local to parent.",
         "edit": "JSON Merge Patch. null deletes. Arrays replace. Use rev=new to create only.",
         "workflow": "edit -> check -> stats -> png draft -> glb or final. Use get with /objects/id.",
-        "topics": ["scene", "shapes", "mods", "motion", "studio", "output"],
+        "topics": ["scene", "shapes", "mods", "motion", "studio", "output", "ref"],
     },
     "scene": {
         "fields": list(Scene.model_fields),
@@ -55,6 +55,13 @@ GUIDE = {
         "style": "pbr (default) | toon: flat cel bands lit from the first light, exact hex colours",
         "outline": "0 none, 1-10 ink outline width (inverted hull, render only, never exported)",
         "render": {"size": [1280, 960], "samples": 48, "transparent": False},
+    },
+    "ref": {
+        "cli": "vertice ref scene.json --sheet turnaround.png [--height 1 --rows 128 --colors 7 --facing left --check overlay.png]",
+        "views": "--sheet: front and profile side by side, or --front/--side image[@x0,y0,x1,y1]",
+        "result": "mesh objects ref_N with mats, merged into the scene; iou front/side 0..1 vs the silhouettes",
+        "next": "refine with edit, verify with build --to stats,preview. Back is inferred from the profile.",
+        "needs": "pip install '.[ref]' (numpy, Pillow, scipy). No Blender.",
     },
     "output": {
         "formats": "stats,glb,blend,obj,stl,png,mp4,preview,html",

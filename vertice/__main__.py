@@ -38,6 +38,8 @@ def parser():
         if name == "build":
             task.add_argument("--out", default="out")
             task.add_argument("--timeout", type=int, default=600)
+    from .reference import arguments
+    arguments(sub)
     mcp = sub.add_parser("mcp")
     mcp.add_argument("--root", required=True)
     mcp.add_argument("--budget", type=float, default=DEFAULT_BUDGET)
@@ -59,6 +61,9 @@ def dispatch(args):
             raise Issue("budget", "orçamento inválido")
         create_server(args.root, args.budget).run(transport="stdio")
         return None
+    if args.op == "ref":
+        from .reference import run
+        return run(args)
     if args.op == "edit":
         if args.patch.startswith("@"):
             patch = api.read(args.patch[1:])

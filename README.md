@@ -106,6 +106,22 @@ vertice build roda.json --to png,glb --quality auto --budget 2
 - `check` valida e estima o trabalho sem abrir o Blender. `get`, `check` e `build` aceitam `-` no lugar do arquivo da cena.
 - `build` sem `--to` devolve apenas estatísticas. `--target ID` seleciona uma peça, suas cópias e descendentes nas estatísticas. As exportações continuam incluindo o modelo inteiro. `--out` escolhe o diretório de cache e arquivos. `--timeout` limita cada execução do Blender a 600 s por padrão.
 
+## Referência de imagem → malha inicial
+
+`vertice ref` transforma uma folha de turnaround (frente e perfil) numa malha poligonal própria, já com volume, para servir de ponto de partida da modelagem. Roda sem Blender e exige `python -m pip install '.[ref]'` (numpy, Pillow e scipy).
+
+```sh
+vertice ref personagem.json --sheet turnaround.png --height 1.0 --check conferencia.png
+vertice ref personagem.json --front frente.png --side perfil.png@0,0,400,900 --facing left
+```
+
+1. **Silhueta:** separa a figura do fundo pela cor da borda e remove linhas-guia finas. Com `--sheet`, as duas maiores figuras viram frente e perfil (`--order side-front` inverte). Recortes manuais usam `imagem@x0,y0,x1,y1`.
+2. **Volume:** a silhueta frontal vira uma grade de nós. Cada ponto é inflado pelo maior círculo inscrito que o contém, o que dá braços finos e um tronco cheio. O perfil define a profundidade e o centro de cada altura. Frente e costas compartilham o contorno, e uma suavização de Taubin remove o serrilhado sem encolher o volume.
+3. **Regiões de cor:** k-means (`--colors`, 7 por padrão) separa a malha em objetos `mesh` com material próprio. As faces de frente usam a imagem frontal, e as laterais e as costas usam o perfil.
+4. **Conferência:** o modelo é rasterizado de frente e de perfil e comparado com as silhuetas. A resposta traz `iou` (1 = idêntico), e `--check` grava a sobreposição (vermelho = falta volume, azul = sobra).
+
+A cena recebe os objetos `ref_0`, `ref_1`… por merge patch (o prefixo muda com `--id`). O resultado é a base. Refine com `edit` e confira com `build --to stats,preview`. Limitações: sem vista de costas, a parte de trás é inferida pelo perfil. Partes que se cruzam na frente, como braços diante do corpo, não se separam, e cachos ou mechas soltas precisam de modelagem própria.
+
 ## MCP local
 
 Configure o cliente com o caminho absoluto do Python que tem o pacote instalado. Reserve uma pasta para as cenas e saídas do agente.
