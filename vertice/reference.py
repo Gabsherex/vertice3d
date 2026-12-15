@@ -36,7 +36,11 @@ def silhouette(rgb, threshold=40, clean=2):
     """Foreground = far from the border colour. Thin guide lines are opened away."""
     border = np.concatenate([rgb[0], rgb[-1], rgb[:, 0], rgb[:, -1]]).astype(float)
     bg = np.median(border, axis=0)
-    mask = np.linalg.norm(rgb.astype(float) - bg, axis=2) > threshold
+    diff = rgb.astype(float) - bg
+    light = diff.mean(2)
+    chroma = np.linalg.norm(diff - light[..., None], axis=2)
+    # Soft grey ground shadows only darken the paper a little: colour or strong darkening is figure.
+    mask = (chroma > threshold * 0.6) | (light < -threshold * 1.75)
     if clean:
         mask = ndimage.binary_opening(mask, iterations=clean)
         mask = ndimage.binary_closing(mask, iterations=clean)
@@ -204,7 +208,9 @@ def build(front, side, height=1.0, rows=96, colours=6, facing="left", prefix="re
 
     # Colour: faces looking forward take the front image; sideways and backward faces take the
     # profile (sideways: the pixel at their Y,Z; backward: the rear outline of that row).
-    frgb, srgb = (ndimage.median_filter(im, size=(5, 5, 1)) for im in (frgb, srgb))  # drop paper grain
+    # A wide median drops paper grain and ink outlines but keeps eyes, beaks and patches.
+    frgb, srgb = (ndimage.median_filter(im, size=(7, 7, 1)) for im in (frgb, srgb))
+    inset = max(3, int(0.06 * sw))
     pix = np.concatenate([frgb[fmask], srgb[smask]])
     centres = palette(pix, colours)
     tri = verts[faces[:, :3]]
@@ -221,12 +227,12 @@ def build(front, side, height=1.0, rows=96, colours=6, facing="left", prefix="re
             run = np.nonzero(smask[sy])[0]
             if not sideways and len(run):
                 rear = run.max() if sign > 0 else run.min()
-                sx = rear - sign * 3
+                sx = rear - sign * inset
             if 0 <= sx < sw and smask[sy, sx]:
                 colour = srgb[sy, sx]
         grid[sheet, j, i] = nearest(colour[None], centres)[0]
     for sheet in (0, 1):  # majority filter: one region per patch, no speckles
-        hot = np.stack([ndimage.uniform_filter((grid[sheet] == c).astype(float), 5) for c in range(colours)])
+        hot = np.stack([ndimage.uniform_filter((grid[sheet] == c).astype(float), 7) for c in range(colours)])
         grid[sheet] = np.where(grid[sheet] >= 0, hot.argmax(0), -1)
     labels = np.array([grid[sheet, j, i] for (j, i), sheet in zip(qcell, qsheet)])
 
